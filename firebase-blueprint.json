@@ -1,0 +1,356 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account, role selection, and global preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": {
+          "type": "string",
+          "enum": ["JOB_SEEKER", "EMPLOYER", "FREELANCER", "RECRUITER", "ADMIN"]
+        },
+        "headline": { "type": "string" },
+        "bio": { "type": "string" },
+        "country": { "type": "string" },
+        "city": { "type": "string" },
+        "currency": { "type": "string" },
+        "timezone": { "type": "string" },
+        "language": { "type": "string" },
+        "experienceLevel": { "type": "string" },
+        "educationLevel": { "type": "string" },
+        "skills": { "type": "array" },
+        "photoUrl": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "completionPercent": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "role", "country", "currency", "language", "createdAt", "updatedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Employer company profile and verification status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "industry": { "type": "string" },
+        "country": { "type": "string" },
+        "city": { "type": "string" },
+        "website": { "type": "string" },
+        "description": { "type": "string" },
+        "size": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING", "VERIFIED", "REJECTED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "industry", "country", "verificationStatus", "status", "createdAt", "updatedAt"]
+    },
+    "JobListing": {
+      "title": "JobListing",
+      "description": "Global job vacancy published by an employer or clearly labeled sample data.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "companyName": { "type": "string" },
+        "companyVerified": { "type": "boolean" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "country": { "type": "string" },
+        "city": { "type": "string" },
+        "workplaceType": { "type": "string", "enum": ["REMOTE", "HYBRID", "ONSITE"] },
+        "employmentType": { "type": "string" },
+        "experienceLevel": { "type": "string" },
+        "educationLevel": { "type": "string" },
+        "salaryMin": { "type": "integer" },
+        "salaryMax": { "type": "integer" },
+        "currency": { "type": "string" },
+        "description": { "type": "string" },
+        "responsibilities": { "type": "array" },
+        "qualifications": { "type": "array" },
+        "requiredSkills": { "type": "array" },
+        "applicationDeadline": { "type": "string" },
+        "applicationMethod": { "type": "string" },
+        "scamRiskFlag": { "type": "boolean" },
+        "scamRiskNote": { "type": "string" },
+        "sampleListing": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "FLAGGED", "CLOSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "companyId", "companyName", "title", "category", "country", "workplaceType", "employmentType", "currency", "description", "status", "createdAt", "updatedAt"]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "Application submitted by a job seeker for a vacancy.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string" },
+        "jobTitle": { "type": "string" },
+        "companyName": { "type": "string" },
+        "applicantId": { "type": "string" },
+        "applicantName": { "type": "string" },
+        "applicantEmail": { "type": "string" },
+        "employerId": { "type": "string" },
+        "resumeId": { "type": "string" },
+        "coverLetter": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "UNDER_REVIEW", "SHORTLISTED", "INTERVIEW", "ACCEPTED", "REJECTED", "WITHDRAWN"] },
+        "employerNotes": { "type": "string" },
+        "interviewNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["jobId", "jobTitle", "companyName", "applicantId", "applicantName", "employerId", "status", "createdAt", "updatedAt"]
+    },
+    "SavedJob": {
+      "title": "SavedJob",
+      "description": "Bookmarked job under user subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "jobId": { "type": "string" },
+        "jobTitle": { "type": "string" },
+        "companyName": { "type": "string" },
+        "location": { "type": "string" },
+        "salarySummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "jobId", "jobTitle", "companyName", "createdAt"]
+    },
+    "Resume": {
+      "title": "Resume",
+      "description": "Interactive CV version saved under user subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "templateStyle": { "type": "string", "enum": ["EXECUTIVE", "MODERN_TEAL", "MINIMAL"] },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "location": { "type": "string" },
+        "summary": { "type": "string" },
+        "skills": { "type": "array" },
+        "languages": { "type": "array" },
+        "certifications": { "type": "array" },
+        "experiences": { "type": "array" },
+        "educations": { "type": "array" },
+        "projects": { "type": "array" },
+        "references": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "templateStyle", "fullName", "createdAt", "updatedAt"]
+    },
+    "FreelanceProject": {
+      "title": "FreelanceProject",
+      "description": "Freelance project posted by an employer/client.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "budgetMin": { "type": "integer" },
+        "budgetMax": { "type": "integer" },
+        "currency": { "type": "string" },
+        "skills": { "type": "array" },
+        "milestones": { "type": "array" },
+        "assignedFreelancerId": { "type": "string" },
+        "sampleProject": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "IN_PROGRESS", "COMPLETED", "CLOSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "title", "category", "description", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "FreelancerProfile": {
+      "title": "FreelancerProfile",
+      "description": "Public service profile for a freelancer.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "serviceTitle": { "type": "string" },
+        "category": { "type": "string" },
+        "bio": { "type": "string" },
+        "hourlyRate": { "type": "integer" },
+        "currency": { "type": "string" },
+        "country": { "type": "string" },
+        "skills": { "type": "array" },
+        "portfolioLinks": { "type": "array" },
+        "ratingAvg": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "serviceTitle", "category", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "Proposal": {
+      "title": "Proposal",
+      "description": "Freelancer proposal submitted to a freelance project.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "projectTitle": { "type": "string" },
+        "clientId": { "type": "string" },
+        "freelancerId": { "type": "string" },
+        "freelancerName": { "type": "string" },
+        "coverLetter": { "type": "string" },
+        "bidAmount": { "type": "integer" },
+        "currency": { "type": "string" },
+        "deliveryDays": { "type": "integer" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "SHORTLISTED", "ACCEPTED", "REJECTED", "WITHDRAWN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "projectTitle", "clientId", "freelancerId", "freelancerName", "coverLetter", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct messaging thread between two participants.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array" },
+        "participantNames": { "type": "array" },
+        "contextTitle": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "participantNames", "lastMessage", "lastSenderId", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message within a conversation with denormalized participantIds.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "participantIds": { "type": "array" },
+        "body": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "senderName", "participantIds", "body", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app notification under user subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string", "enum": ["APPLICATION", "INTERVIEW", "MESSAGE", "SYSTEM", "TRUST"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "senderId", "title", "body", "category", "read", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Scam, duplicate, or policy report submitted by a user for admin moderation.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["JOB", "COMPANY", "USER", "PROJECT"] },
+        "targetId": { "type": "string" },
+        "targetTitle": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "aiRiskSummary": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "ACTION_TAKEN", "DISMISSED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "targetTitle", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Rating and feedback on a freelancer or employer.",
+      "type": "object",
+      "properties": {
+        "targetUserId": { "type": "string" },
+        "reviewerId": { "type": "string" },
+        "reviewerName": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "REMOVED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUserId", "reviewerId", "reviewerName", "rating", "comment", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated user profile and global settings."
+    },
+    "/users/{userId}/saved_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/SavedJob" },
+      "description": "User saved/bookmarked job references."
+    },
+    "/users/{userId}/resumes/{resumeId}": {
+      "schema": { "$ref": "#/entities/Resume" },
+      "description": "User CV versions."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "User in-app notifications."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Registered employer companies."
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/JobListing" },
+      "description": "Global job vacancies."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/JobApplication" },
+      "description": "Job applications linking job seekers and employers."
+    },
+    "/freelance_projects/{projectId}": {
+      "schema": { "$ref": "#/entities/FreelanceProject" },
+      "description": "Freelance marketplace projects."
+    },
+    "/freelancer_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/FreelancerProfile" },
+      "description": "Freelancer service directory."
+    },
+    "/proposals/{proposalId}": {
+      "schema": { "$ref": "#/entities/Proposal" },
+      "description": "Freelance project proposals."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Direct messaging conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages inside a conversation."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Trust and scam moderation reports."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Marketplace ratings and reviews."
+    }
+  }
+}

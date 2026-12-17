@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">WorkBridge</string>
+    <string name="tagline">Connecting Talent. Creating Opportunities.</string>
+    <string name="mission">Making global opportunities accessible to everyone.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_jobs">Find Jobs</string>
+    <string name="nav_freelance">Freelance</string>
+    <string name="nav_ai">AI Assistant</string>
+    <string name="nav_applications">Applications</string>
+    <string name="nav_messages">Messages</string>
+    <string name="nav_profile">Profile</string>
+    <string name="error_generic">Something went wrong. Please try again.</string>
+</resources>
