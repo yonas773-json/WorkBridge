@@ -4,15 +4,20 @@ import android.content.Context
 import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.model.AdminAssignment
 import com.example.data.model.ApplicationStatus
+import com.example.data.model.AuditLogEntry
 import com.example.data.model.Company
 import com.example.data.model.FreelanceProject
 import com.example.data.model.FreelancerProfile
 import com.example.data.model.JobApplication
 import com.example.data.model.JobListing
+import com.example.data.model.PlatformConfig
 import com.example.data.model.Proposal
 import com.example.data.model.ReportItem
 import com.example.data.model.ReviewItem
+import com.example.data.model.UserProfile
+import com.example.data.model.UserRole
 import com.example.data.model.WorkplaceType
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -80,13 +85,14 @@ class MarketplaceRepository(
         )
     }
 
-    suspend fun createJob(job: JobListing): Result<String> {
+    suspend fun createJob(job: JobListing, initialStatus: String = "ACTIVE"): Result<String> {
         val ref = db.collection("jobs").document()
         return try {
             val uid = requireUserId()
             require(job.title.trim().length >= 2) { "Job title is too short." }
             require(job.description.trim().length >= 10) { "Description must be at least 10 characters." }
             require(job.companyId.isNotBlank()) { "Please select or create a company first." }
+            val safeStatus = if (initialStatus == "PENDING_APPROVAL") "PENDING_APPROVAL" else "ACTIVE"
             val payload = mapOf(
                 "ownerId" to uid,
                 "companyId" to job.companyId,
@@ -112,7 +118,7 @@ class MarketplaceRepository(
                 "scamRiskFlag" to job.scamRiskFlag,
                 "scamRiskNote" to job.scamRiskNote.take(400),
                 "sampleListing" to job.sampleListing,
-                "status" to "ACTIVE",
+                "status" to safeStatus,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -547,7 +553,7 @@ class MarketplaceRepository(
         }
     }
 
-    // --- ADMIN OBSERVABILITY & MODERATION (GATED BY isAdmin() IN RULES) ---
+    // --- STAFF & SUPER ADMIN OBSERVABILITY & RBAC OPERATIONS ---
     fun observeAdminReports(): Flow<List<ReportItem>> = flow {
         val uid = requireUserId()
         emitAll(
@@ -558,23 +564,140 @@ class MarketplaceRepository(
         )
     }
 
-    fun observeAllUsersForAdmin(): Flow<List<com.example.data.model.UserProfile>> = flow {
+    fun observeAllUsersForAdmin(): Flow<List<UserProfile>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("users")
                 .snapshots()
-                .map { it.toObjects(com.example.data.model.UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { it.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .wrapFirestoreFlow(uid, "users")
         )
     }
 
-    suspend fun adminVerifyCompany(companyId: String, verificationStatus: String): Result<Unit> {
+    fun observeAllCompaniesForAdmin(): Flow<List<Company>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("companies")
+                .snapshots()
+                .map { it.toObjects(Company::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .wrapFirestoreFlow(uid, "companies")
+        )
+    }
+
+    fun observeAllJobsForAdmin(): Flow<List<JobListing>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("jobs")
+                .snapshots()
+                .map { it.toObjects(JobListing::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .wrapFirestoreFlow(uid, "jobs")
+        )
+    }
+
+    fun observeAllApplicationsForAdmin(): Flow<List<JobApplication>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("applications")
+                .snapshots()
+                .map { it.toObjects(JobApplication::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .wrapFirestoreFlow(uid, "applications")
+        )
+    }
+
+    fun observeAllFreelanceProjectsForAdmin(): Flow<List<FreelanceProject>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("freelance_projects")
+                .snapshots()
+                .map { it.toObjects(FreelanceProject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .wrapFirestoreFlow(uid, "freelance_projects")
+        )
+    }
+
+    fun observeAllFreelancersForAdmin(): Flow<List<FreelancerProfile>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("freelancer_profiles")
+                .snapshots()
+                .map { it.toObjects(FreelancerProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .wrapFirestoreFlow(uid, "freelancer_profiles")
+        )
+    }
+
+    fun observeAdminAssignments(): Flow<List<AdminAssignment>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("admins")
+                .snapshots()
+                .map { it.toObjects(AdminAssignment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .wrapFirestoreFlow(uid, "admins")
+        )
+    }
+
+    fun observeAuditLogs(): Flow<List<AuditLogEntry>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("audit_logs")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AuditLogEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .wrapFirestoreFlow(uid, "audit_logs")
+        )
+    }
+
+    private suspend fun writeAuditLogInternal(
+        actorRole: UserRole,
+        action: String,
+        targetType: String,
+        targetId: String,
+        targetLabel: String,
+        details: String
+    ) {
+        if (!actorRole.isStaffRole()) return
+        val uid = auth.currentUser?.uid ?: return
+        val email = auth.currentUser?.email.orEmpty()
+        try {
+            db.collection("audit_logs").document().set(
+                mapOf(
+                    "actorId" to uid,
+                    "actorEmail" to email.take(160),
+                    "actorRole" to actorRole.name,
+                    "action" to action.take(80),
+                    "targetType" to targetType.take(40),
+                    "targetId" to targetId.ifBlank { "platform" }.take(128),
+                    "targetLabel" to targetLabel.take(160),
+                    "details" to details.take(600),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (_: Exception) {
+            // Best-effort log; primary RBAC rule already validated operation.
+        }
+    }
+
+    suspend fun adminVerifyCompany(
+        companyId: String,
+        verificationStatus: String,
+        actorRole: UserRole = UserRole.ADMIN,
+        companyName: String = companyId
+    ): Result<Unit> {
         val path = "companies/$companyId"
         return try {
             requireUserId()
+            require(actorRole.canManageCompanies()) { "Insufficient permissions to verify companies." }
             db.collection("companies").document(companyId)
                 .update(mapOf("verificationStatus" to verificationStatus, "updatedAt" to FieldValue.serverTimestamp()))
                 .await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "COMPANY_$verificationStatus",
+                targetType = "COMPANY",
+                targetId = companyId,
+                targetLabel = companyName,
+                details = "Set verificationStatus=$verificationStatus"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -584,18 +707,430 @@ class MarketplaceRepository(
         }
     }
 
-    suspend fun adminResolveReport(reportId: String, newStatus: String): Result<Unit> {
-        val path = "reports/$reportId"
+    suspend fun adminUpdateCompanyStatus(
+        actorRole: UserRole,
+        company: Company,
+        newStatus: String
+    ): Result<Unit> {
+        val path = "companies/${company.id}"
         return try {
             requireUserId()
-            db.collection("reports").document(reportId)
+            require(actorRole.canManageCompanies()) { "Insufficient permissions to suspend/activate companies." }
+            db.collection("companies").document(company.id)
                 .update(mapOf("status" to newStatus, "updatedAt" to FieldValue.serverTimestamp()))
                 .await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "COMPANY_STATUS_$newStatus",
+                targetType = "COMPANY",
+                targetId = company.id,
+                targetLabel = company.name,
+                details = "Changed company status to $newStatus"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminModerateJob(
+        actorRole: UserRole,
+        job: JobListing,
+        newStatus: String,
+        scamFlag: Boolean? = null,
+        scamNote: String? = null
+    ): Result<Unit> {
+        val path = "jobs/${job.id}"
+        return try {
+            requireUserId()
+            if (actorRole == UserRole.MODERATOR) {
+                require(newStatus in listOf("FLAGGED", "PAUSED", "PENDING_APPROVAL")) {
+                    "Moderators can only flag or pause listings."
+                }
+            } else {
+                require(actorRole.canManageJobs()) { "Insufficient permissions to update jobs." }
+            }
+            val updates = mutableMapOf<String, Any>(
+                "status" to newStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (scamFlag != null) updates["scamRiskFlag"] = scamFlag
+            if (scamNote != null) updates["scamRiskNote"] = scamNote.take(400)
+            db.collection("jobs").document(job.id).update(updates).await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "JOB_$newStatus",
+                targetType = "JOB",
+                targetId = job.id,
+                targetLabel = job.title,
+                details = "Changed job status from ${job.status} to $newStatus"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminEditJob(
+        actorRole: UserRole,
+        job: JobListing
+    ): Result<Unit> {
+        val path = "jobs/${job.id}"
+        return try {
+            requireUserId()
+            require(actorRole.canManageJobs()) { "Insufficient permissions to edit jobs." }
+            require(job.title.trim().length >= 2) { "Title is too short." }
+            require(job.description.trim().length >= 10) { "Description must be at least 10 characters." }
+            db.collection("jobs").document(job.id).update(
+                mapOf(
+                    "title" to job.title.trim().take(160),
+                    "category" to job.category.ifBlank { "Software Development" }.take(80),
+                    "country" to job.country.ifBlank { "Global / Remote" }.take(80),
+                    "workplaceType" to WorkplaceType.safeFrom(job.workplaceType).name,
+                    "salaryMin" to job.salaryMin.coerceAtLeast(0L),
+                    "salaryMax" to job.salaryMax.coerceAtLeast(0L),
+                    "description" to job.description.trim().take(4000),
+                    "status" to job.status,
+                    "companyVerified" to job.companyVerified,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "EDIT_JOB",
+                targetType = "JOB",
+                targetId = job.id,
+                targetLabel = job.title,
+                details = "Admin edited listing (${job.category}, status=${job.status})"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminDeleteJob(actorRole: UserRole, job: JobListing): Result<Unit> {
+        val path = "jobs/${job.id}"
+        return try {
+            requireUserId()
+            require(actorRole.canDeleteJobs()) { "Insufficient permissions to delete jobs." }
+            db.collection("jobs").document(job.id).delete().await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "DELETE_JOB",
+                targetType = "JOB",
+                targetId = job.id,
+                targetLabel = job.title,
+                details = "Deleted job from ${job.companyName}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminResolveReport(
+        reportId: String,
+        newStatus: String,
+        actorRole: UserRole = UserRole.ADMIN,
+        targetTitle: String = reportId
+    ): Result<Unit> {
+        val path = "reports/$reportId"
+        return try {
+            requireUserId()
+            require(actorRole.canModerateContent()) { "Insufficient permissions to resolve reports." }
+            db.collection("reports").document(reportId)
+                .update(mapOf("status" to newStatus, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "REPORT_$newStatus",
+                targetType = "REPORT",
+                targetId = reportId,
+                targetLabel = targetTitle,
+                details = "Updated moderation report to $newStatus"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminUpdateUserStatus(
+        actorRole: UserRole,
+        targetUser: UserProfile,
+        newStatus: String
+    ): Result<Unit> {
+        val path = "users/${targetUser.userId}"
+        return try {
+            val actorUid = requireUserId()
+            require(actorRole.canManageUsers()) { "Insufficient permissions to suspend/activate users." }
+            require(targetUser.userId != actorUid) { "Cannot suspend your own active admin account." }
+            if (!actorRole.isSuperAdmin()) {
+                require(!targetUser.roleEnum().isStaffRole()) { "Only Super Admin can modify administrator accounts." }
+            }
+            db.collection("users").document(targetUser.userId)
+                .update(mapOf("accountStatus" to newStatus, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = if (newStatus == "SUSPENDED") "SUSPEND_USER" else "ACTIVATE_USER",
+                targetType = "USER",
+                targetId = targetUser.userId,
+                targetLabel = targetUser.displayName,
+                details = "Changed accountStatus to $newStatus"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun superAdminAssignUserRole(
+        actorRole: UserRole,
+        targetUser: UserProfile,
+        newRole: UserRole
+    ): Result<Unit> {
+        val path = "users/${targetUser.userId}"
+        return try {
+            val actorUid = requireUserId()
+            require(actorRole.canManageAdmins()) { "Only Super Admin can change user roles." }
+            require(targetUser.userId != actorUid) { "Cannot change your own Super Admin role from the UI." }
+            require(newRole != UserRole.SUPER_ADMIN) { "Super Admin role can only be granted via server migration." }
+            db.collection("users").document(targetUser.userId)
+                .update(mapOf("role" to newRole.name, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            val adminRef = db.collection("admins").document(targetUser.userId)
+            val existingAdmin = adminRef.get().await()
+            if (newRole == UserRole.ADMIN || newRole == UserRole.MODERATOR) {
+                if (existingAdmin.exists()) {
+                    adminRef.update(
+                        mapOf(
+                            "displayName" to targetUser.displayName.ifBlank { "Staff Member" }.take(120),
+                            "role" to newRole.name,
+                            "status" to "ACTIVE",
+                            "assignedBy" to actorUid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    adminRef.set(
+                        mapOf(
+                            "userId" to targetUser.userId,
+                            "email" to targetUser.email.ifBlank { "${targetUser.userId}@workbridge.local" }.take(160),
+                            "displayName" to targetUser.displayName.ifBlank { "Staff Member" }.take(120),
+                            "role" to newRole.name,
+                            "status" to "ACTIVE",
+                            "assignedBy" to actorUid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else if (existingAdmin.exists()) {
+                adminRef.delete().await()
+            }
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "ASSIGN_ROLE_${newRole.name}",
+                targetType = "USER",
+                targetId = targetUser.userId,
+                targetLabel = targetUser.displayName,
+                details = "Updated role from ${targetUser.role} to ${newRole.name}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun superAdminUpdateAdminStatus(
+        actorRole: UserRole,
+        assignment: AdminAssignment,
+        newRole: UserRole,
+        newStatus: String
+    ): Result<Unit> {
+        val path = "admins/${assignment.userId}"
+        return try {
+            val actorUid = requireUserId()
+            require(actorRole.canManageAdmins()) { "Only Super Admin can manage administrators." }
+            require(assignment.userId != actorUid && assignment.roleEnum() != UserRole.SUPER_ADMIN) {
+                "Founder Super Admin account cannot be modified here."
+            }
+            require(newRole in UserRole.assignableStaffRoles) { "Role must be ADMIN or MODERATOR." }
+            db.collection("admins").document(assignment.userId).update(
+                mapOf(
+                    "displayName" to assignment.displayName.ifBlank { "Staff Member" }.take(120),
+                    "role" to newRole.name,
+                    "status" to newStatus,
+                    "assignedBy" to actorUid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            db.collection("users").document(assignment.userId)
+                .update(mapOf("role" to newRole.name, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "ADMIN_STATUS_$newStatus",
+                targetType = "ADMIN",
+                targetId = assignment.userId,
+                targetLabel = assignment.displayName,
+                details = "Set staff role=${newRole.name}, status=$newStatus"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun superAdminRevokeAdmin(actorRole: UserRole, assignment: AdminAssignment): Result<Unit> {
+        val path = "admins/${assignment.userId}"
+        return try {
+            val actorUid = requireUserId()
+            require(actorRole.canManageAdmins()) { "Only Super Admin can revoke administrators." }
+            require(assignment.userId != actorUid && assignment.roleEnum() != UserRole.SUPER_ADMIN) {
+                "Founder Super Admin cannot be revoked."
+            }
+            db.collection("admins").document(assignment.userId).delete().await()
+            db.collection("users").document(assignment.userId)
+                .update(mapOf("role" to UserRole.JOB_SEEKER.name, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "REVOKE_ADMIN",
+                targetType = "ADMIN",
+                targetId = assignment.userId,
+                targetLabel = assignment.displayName,
+                details = "Revoked ${assignment.role} access"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminModerateFreelanceProject(
+        actorRole: UserRole,
+        project: FreelanceProject,
+        newStatus: String
+    ): Result<Unit> {
+        val path = "freelance_projects/${project.id}"
+        return try {
+            requireUserId()
+            require(actorRole.canManageJobs()) { "Insufficient permissions to moderate freelance projects." }
+            db.collection("freelance_projects").document(project.id)
+                .update(mapOf("status" to newStatus, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "FREELANCE_PROJECT_$newStatus",
+                targetType = "PROJECT",
+                targetId = project.id,
+                targetLabel = project.title,
+                details = "Set freelance project status=$newStatus"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminModerateFreelancer(
+        actorRole: UserRole,
+        freelancer: FreelancerProfile,
+        newStatus: String
+    ): Result<Unit> {
+        val path = "freelancer_profiles/${freelancer.ownerId}"
+        return try {
+            requireUserId()
+            require(actorRole.canManageUsers()) { "Insufficient permissions to moderate freelancers." }
+            db.collection("freelancer_profiles").document(freelancer.ownerId)
+                .update(mapOf("status" to newStatus, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "FREELANCER_$newStatus",
+                targetType = "FREELANCER",
+                targetId = freelancer.ownerId,
+                targetLabel = freelancer.displayName,
+                details = "Set freelancer profile status=$newStatus"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun superAdminUpdatePlatformConfig(
+        actorRole: UserRole,
+        config: PlatformConfig
+    ): Result<Unit> {
+        val path = "system_config/platform"
+        return try {
+            val uid = requireUserId()
+            require(actorRole.canManageSystemConfig()) { "Only Super Admin can update platform configuration." }
+            val cleanCats = config.categories.map { it.trim() }.filter { it.length >= 2 }.distinct().take(40)
+            require(cleanCats.isNotEmpty()) { "At least one job category is required." }
+            db.collection("system_config").document("platform").set(
+                mapOf(
+                    "categories" to cleanCats,
+                    "aiSearchEnabled" to config.aiSearchEnabled,
+                    "aiCareerMentorEnabled" to config.aiCareerMentorEnabled,
+                    "aiCvCoachEnabled" to config.aiCvCoachEnabled,
+                    "aiScamCheckEnabled" to config.aiScamCheckEnabled,
+                    "requireJobApproval" to config.requireJobApproval,
+                    "maintenanceMode" to config.maintenanceMode,
+                    "updatedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            writeAuditLogInternal(
+                actorRole = actorRole,
+                action = "UPDATE_PLATFORM_CONFIG",
+                targetType = "SYSTEM",
+                targetId = "platform",
+                targetLabel = "Platform & AI Config",
+                details = "Categories=${cleanCats.size}, aiSearch=${config.aiSearchEnabled}, jobApproval=${config.requireJobApproval}, maintenance=${config.maintenanceMode}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }
@@ -713,6 +1248,144 @@ class MarketplaceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "sample_seed")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadCuratedJobsPack(
+        userDisplayName: String,
+        isVerifiedAdmin: Boolean
+    ): Result<Int> {
+        return try {
+            val uid = requireUserId()
+            val partnerCompanyId = "partner_company_$uid".take(120)
+            val compRef = db.collection("companies").document(partnerCompanyId)
+            val existingComp = compRef.get().await()
+            var compVerified = existingComp.getString("verificationStatus") == "VERIFIED"
+            if (!existingComp.exists()) {
+                compRef.set(
+                    mapOf(
+                        "ownerId" to uid,
+                        "name" to if (isVerifiedAdmin) "WorkBridge Verified Partners" else "${userDisplayName.ifBlank { "Global" }} Hiring Hub",
+                        "industry" to "Information Technology",
+                        "country" to "Global / Remote",
+                        "city" to "Remote Worldwide",
+                        "website" to "https://workbridge.global",
+                        "description" to "Curated global employment partner organization on WorkBridge.",
+                        "size" to "51-200",
+                        "verificationStatus" to "PENDING",
+                        "status" to "ACTIVE",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            if (isVerifiedAdmin && !compVerified) {
+                compRef.update(
+                    mapOf(
+                        "verificationStatus" to "VERIFIED",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                compVerified = true
+            }
+
+            val templates = com.example.data.model.WorkBridgeCatalog.curatedVerifiedJobsBlueprint
+            templates.forEach { tpl ->
+                val payload = mapOf(
+                    "ownerId" to uid,
+                    "companyId" to partnerCompanyId,
+                    "companyName" to tpl.companyName,
+                    "companyVerified" to compVerified,
+                    "title" to tpl.title,
+                    "category" to tpl.category,
+                    "country" to tpl.country,
+                    "city" to tpl.city,
+                    "workplaceType" to tpl.workplaceType,
+                    "employmentType" to tpl.employmentType,
+                    "experienceLevel" to tpl.experienceLevel,
+                    "educationLevel" to tpl.educationLevel,
+                    "salaryMin" to tpl.salaryMin,
+                    "salaryMax" to tpl.salaryMax,
+                    "currency" to tpl.currency,
+                    "description" to tpl.description,
+                    "responsibilities" to tpl.responsibilities,
+                    "qualifications" to tpl.qualifications,
+                    "requiredSkills" to tpl.requiredSkills,
+                    "applicationDeadline" to tpl.applicationDeadline,
+                    "applicationMethod" to tpl.applicationMethod,
+                    "scamRiskFlag" to false,
+                    "scamRiskNote" to "",
+                    "sampleListing" to tpl.sampleListing,
+                    "status" to "ACTIVE",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                db.collection("jobs").document().set(payload).await()
+            }
+            Result.success(templates.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "curated_jobs_upload")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun quickUploadJob(
+        companyNameInput: String,
+        job: JobListing,
+        existingCompanies: List<Company>,
+        isVerifiedAdmin: Boolean,
+        requireJobApproval: Boolean = false
+    ): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val trimmedCompany = companyNameInput.trim().ifBlank { job.companyName.trim() }
+            require(trimmedCompany.length >= 2) { "Company name must be at least 2 characters." }
+
+            val matched = existingCompanies.firstOrNull {
+                it.id == job.companyId || it.name.equals(trimmedCompany, ignoreCase = true)
+            }
+            val companyId: String
+            var companyVerified: Boolean
+            val resolvedCompanyName: String
+            if (matched != null) {
+                companyId = matched.id
+                resolvedCompanyName = matched.name
+                companyVerified = matched.verificationStatus == "VERIFIED"
+            } else {
+                val createdId = createCompany(
+                    Company(
+                        name = trimmedCompany,
+                        industry = job.category.ifBlank { "Information Technology" },
+                        country = job.country.ifBlank { "Global / Remote" },
+                        city = job.city,
+                        description = "Registered on WorkBridge via Quick Job Upload."
+                    )
+                ).getOrThrow()
+                companyId = createdId
+                resolvedCompanyName = trimmedCompany
+                companyVerified = false
+                if (isVerifiedAdmin) {
+                    adminVerifyCompany(createdId, "VERIFIED", UserRole.ADMIN, trimmedCompany)
+                    companyVerified = true
+                }
+            }
+
+            val initialStatus = if (requireJobApproval && !isVerifiedAdmin) "PENDING_APPROVAL" else "ACTIVE"
+            createJob(
+                job = job.copy(
+                    ownerId = uid,
+                    companyId = companyId,
+                    companyName = resolvedCompanyName,
+                    companyVerified = companyVerified
+                ),
+                initialStatus = initialStatus
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }

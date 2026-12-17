@@ -18,25 +18,34 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EventAvailable
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WorkOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,9 +92,10 @@ fun DashboardHomeScreen(
     freelanceProjects: List<FreelanceProject>,
     myProposals: List<Proposal>,
     notifications: List<NotificationItem>,
-    isVerifiedAdmin: Boolean,
+    staffRole: UserRole? = null,
     isBusy: Boolean,
     onNavigateToJobs: () -> Unit,
+    onSelectJob: (JobListing) -> Unit,
     onNavigateToFreelance: () -> Unit,
     onNavigateToAi: () -> Unit,
     onNavigateToApplications: () -> Unit,
@@ -93,12 +103,16 @@ fun DashboardHomeScreen(
     onNavigateToEmployerHub: () -> Unit,
     onNavigateToAdmin: () -> Unit,
     onNavigateToProfile: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenLegal: (LegalDocType) -> Unit,
     onLoadSampleData: () -> Unit
 ) {
-    val role = profile?.roleEnum() ?: UserRole.JOB_SEEKER
+    val role = staffRole ?: (profile?.roleEnum() ?: UserRole.JOB_SEEKER)
     val completion = profile?.completionPercent ?: 25
     val interviewsCount = myApplications.count { it.statusEnum() == ApplicationStatus.INTERVIEW }
     val unreadNotifications = notifications.count { !it.read }
+    var showCareerPathsDialog by remember { mutableStateOf(false) }
+    var showSalaryConverter by remember { mutableStateOf(false) }
 
     val recommendedJobs = remember(jobs, profile) {
         val userSkills = profile?.skills?.map { it.lowercase() }?.toSet() ?: emptySet()
@@ -153,16 +167,28 @@ fun DashboardHomeScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
-                        if (unreadNotifications > 0) {
-                            Surface(
-                                color = TealAccent,
-                                shape = RoundedCornerShape(50)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (unreadNotifications > 0) {
+                                Surface(
+                                    color = TealAccent,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = "$unreadNotifications Alerts",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier.testTag("home_settings_btn")
                             ) {
-                                Text(
-                                    text = "$unreadNotifications Alerts",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                Icon(
+                                    imageVector = Icons.Filled.Settings,
+                                    contentDescription = "User settings",
+                                    tint = Color.White
                                 )
                             }
                         }
@@ -244,9 +270,35 @@ fun DashboardHomeScreen(
                     Text("AI Mentor", maxLines = 1)
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { showSalaryConverter = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_salary_converter_btn")
+                ) {
+                    Icon(Icons.Filled.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Salary Estimator", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_privacy_settings_btn")
+                ) {
+                    Icon(Icons.Filled.PrivacyTip, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Settings & Legal", maxLines = 1)
+                }
+            }
         }
 
-        if (role == UserRole.EMPLOYER || role == UserRole.RECRUITER || isVerifiedAdmin) {
+        if (role == UserRole.EMPLOYER || role == UserRole.RECRUITER || staffRole != null) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -262,7 +314,7 @@ fun DashboardHomeScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Employer Hub")
                     }
-                    if (isVerifiedAdmin) {
+                    if (staffRole != null) {
                         OutlinedButton(
                             onClick = onNavigateToAdmin,
                             modifier = Modifier
@@ -271,7 +323,13 @@ fun DashboardHomeScreen(
                         ) {
                             Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Admin Panel")
+                            Text(
+                                when (staffRole) {
+                                    UserRole.SUPER_ADMIN -> "Super Admin"
+                                    UserRole.MODERATOR -> "Mod Queue"
+                                    else -> "Admin Panel"
+                                }
+                            )
                         }
                     }
                 }
@@ -297,7 +355,7 @@ fun DashboardHomeScreen(
                         StatTile(
                             label = "Applicants",
                             value = employerApplications.size.toString(),
-                            icon = Icons.Filled.Send,
+                            icon = Icons.AutoMirrored.Filled.Send,
                             accent = TealAccent,
                             modifier = Modifier.weight(1f),
                             onClick = onNavigateToApplications
@@ -328,7 +386,7 @@ fun DashboardHomeScreen(
                         StatTile(
                             label = "My Proposals",
                             value = myProposals.size.toString(),
-                            icon = Icons.Filled.Send,
+                            icon = Icons.AutoMirrored.Filled.Send,
                             accent = TealAccent,
                             modifier = Modifier.weight(1f),
                             onClick = onNavigateToFreelance
@@ -351,7 +409,7 @@ fun DashboardHomeScreen(
                         StatTile(
                             label = "Applied",
                             value = myApplications.size.toString(),
-                            icon = Icons.Filled.Send,
+                            icon = Icons.AutoMirrored.Filled.Send,
                             accent = ElectricBlue,
                             modifier = Modifier.weight(1f),
                             onClick = onNavigateToApplications
@@ -411,7 +469,7 @@ fun DashboardHomeScreen(
                 )
             }
             items(recommendedJobs, key = { it.id }) { job ->
-                WorkBridgeCard(onClick = onNavigateToJobs) {
+                WorkBridgeCard(onClick = { onSelectJob(job) }) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -459,7 +517,7 @@ fun DashboardHomeScreen(
                 subtitle = "Personalized global career momentum"
             )
             Spacer(Modifier.height(6.dp))
-            WorkBridgeCard(onClick = onNavigateToAi) {
+            WorkBridgeCard(onClick = { showCareerPathsDialog = true }) {
                 Row(
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -472,7 +530,7 @@ fun DashboardHomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.TrendingUp,
+                            imageVector = Icons.AutoMirrored.Filled.TrendingUp,
                             contentDescription = "Career growth",
                             tint = MaterialTheme.colorScheme.onTertiaryContainer
                         )
@@ -484,7 +542,7 @@ fun DashboardHomeScreen(
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Ask Gemini AI Mentor for skill gap analysis, interview practice, and tailored career roadmaps.",
+                            text = "Tap to explore in-demand global tracks, skill paths, and AI interview roadmaps.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -493,6 +551,65 @@ fun DashboardHomeScreen(
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                TextButton(onClick = { onOpenLegal(LegalDocType.PRIVACY_POLICY) }) {
+                    Text("Privacy Policy")
+                }
+                TextButton(onClick = { onOpenLegal(LegalDocType.TERMS_AND_CONDITIONS) }) {
+                    Text("Terms & Conditions")
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showSalaryConverter) {
+        SalaryConverterDialog(
+            initialCurrency = profile?.currency ?: "USD",
+            onDismiss = { showSalaryConverter = false }
+        )
+    }
+
+    if (showCareerPathsDialog) {
+        val tracks = listOf(
+            "Mobile & Cloud Developer" to "Kotlin, Jetpack Compose, Firebase, REST APIs, Git",
+            "AI Data & Prompt Specialist" to "Multilingual Evaluation, Data Annotation, Ethics, Fact-Checking",
+            "Global Customer Success" to "CRM Tools, Written Communication, SaaS Onboarding, Analytics",
+            "UI/UX & Product Design" to "Figma, Design Systems, Accessibility (WCAG), Prototyping"
+        )
+        AlertDialog(
+            onDismissRequest = { showCareerPathsDialog = false },
+            title = { Text("Recommended Career Paths") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    tracks.forEach { (track, skills) ->
+                        WorkBridgeCard(
+                            onClick = {
+                                showCareerPathsDialog = false
+                                onNavigateToAi()
+                            }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(track, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
+                                Text("Key skills: $skills", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showCareerPathsDialog = false
+                    onNavigateToAi()
+                }) { Text("Open AI Career Mentor") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCareerPathsDialog = false }) { Text("Close") }
+            }
+        )
     }
 }

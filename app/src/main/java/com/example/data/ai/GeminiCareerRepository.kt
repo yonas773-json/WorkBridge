@@ -64,6 +64,35 @@ data class CvImprovementSuggestion(
     val bulletImprovements: List<String>
 )
 
+data class AiJobRankMatch(
+    val jobId: String,
+    val relevanceScore: Int,
+    val matchReason: String
+)
+
+data class AiJobSearchResult(
+    val searchSummary: String,
+    val suggestedSkills: List<String>,
+    val verifiedPreferred: Boolean,
+    val matchedJobs: List<AiJobRankMatch>
+)
+
+data class ParsedJobDraft(
+    val title: String,
+    val companyName: String,
+    val category: String,
+    val country: String,
+    val city: String,
+    val workplaceType: String,
+    val employmentType: String,
+    val experienceLevel: String,
+    val salaryMin: Long,
+    val salaryMax: Long,
+    val currency: String,
+    val skills: List<String>,
+    val description: String
+)
+
 class GeminiCareerRepository {
 
     private val systemPrompt = content {
@@ -157,6 +186,58 @@ class GeminiCareerRepository {
 
     private val fallbackCvModel by lazy {
         createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, cvImproveSchema)
+    }
+
+    private val aiJobSearchSchema = Schema.obj(
+        properties = mapOf(
+            "searchSummary" to Schema.string("Short explanation of how the search query was interpreted"),
+            "suggestedSkills" to Schema.array(Schema.string(), "Up to 6 relevant skills extracted or suggested"),
+            "verifiedPreferred" to Schema.boolean("True if the query asks for verified/trusted companies"),
+            "matchedJobs" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "jobId" to Schema.string("Exact job ID from the supplied job list"),
+                        "relevanceScore" to Schema.integer("Relevance score 0-100"),
+                        "matchReason" to Schema.string("Brief 1-sentence reason why this job matches")
+                    )
+                ),
+                description = "Ranked list of matching jobs from most relevant to least relevant"
+            )
+        )
+    )
+
+    private val primaryAiSearchModel by lazy {
+        createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, aiJobSearchSchema)
+    }
+
+    private val fallbackAiSearchModel by lazy {
+        createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, aiJobSearchSchema)
+    }
+
+    private val jobParseSchema = Schema.obj(
+        properties = mapOf(
+            "title" to Schema.string("Job role title"),
+            "companyName" to Schema.string("Employer or company name if stated, else empty"),
+            "category" to Schema.string("Best matching WorkBridge category"),
+            "country" to Schema.string("Country or Global / Remote"),
+            "city" to Schema.string("City or Remote"),
+            "workplaceType" to Schema.enumeration(listOf("REMOTE", "HYBRID", "ONSITE"), "Workplace type"),
+            "employmentType" to Schema.string("Full-time, Part-time, Contract, Internship, Freelance, or Remote"),
+            "experienceLevel" to Schema.string("Experience level"),
+            "salaryMin" to Schema.integer("Minimum numeric salary or 0"),
+            "salaryMax" to Schema.integer("Maximum numeric salary or 0"),
+            "currency" to Schema.string("3-letter currency code such as USD, EUR, GBP, ETB"),
+            "skills" to Schema.array(Schema.string(), "Extracted required skills"),
+            "description" to Schema.string("Clean, well-formatted vacancy description")
+        )
+    )
+
+    private val primaryJobParseModel by lazy {
+        createStructuredModel("gemini-4-hydrogen", ThinkingLevel.LOW, jobParseSchema)
+    }
+
+    private val fallbackJobParseModel by lazy {
+        createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, jobParseSchema)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -313,6 +394,97 @@ class GeminiCareerRepository {
             improvedSummary = json.optString("improvedSummary", resume.summary),
             recommendedSkills = List(skillsArr?.length() ?: 0) { skillsArr!!.getString(it) },
             bulletImprovements = List(bulletsArr?.length() ?: 0) { bulletsArr!!.getString(it) }
+        )
+    }
+
+    suspend fun searchJobsWithAi(
+        query: String,
+        profile: UserProfile?,
+        jobs: List<JobListing>
+    ): AiJobSearchResult {
+        val compactJobs = jobs.take(40).joinToString("\n") { job ->
+            "ID=${job.id} | Title=${job.title} | Company=${job.companyName} | Verified=${job.companyVerified} | " +
+                "Category=${job.category} | Location=${job.city}, ${job.country} (${job.workplaceType}) | " +
+                "Type=${job.employmentType} | Exp=${job.experienceLevel} | Salary=${job.formattedSalary()} | " +
+                "Skills=${job.requiredSkills.joinToString(",")}"
+        }
+        val prompt = """
+            You are WorkBridge AI Job Search Engine. Interpret the user's natural-language job search query and rank the matching jobs from the catalog below.
+            User Search Query: "$query"
+            Candidate Profile: Role=${profile?.role ?: "Job Seeker"}, Country=${profile?.country ?: "Global"}, Skills=${profile?.skills?.joinToString(", ") ?: "Any"}
+            
+            Available Jobs:
+            $compactJobs
+            
+            Return only jobIds that genuinely exist in the list above, ordered by relevanceScore descending.
+        """.trimIndent()
+
+        val jsonStr = runWithFallback(primaryAiSearchModel, fallbackAiSearchModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+        val json = JSONObject(jsonStr)
+        val skillsArr = json.optJSONArray("suggestedSkills")
+        val matchesArr = json.optJSONArray("matchedJobs")
+        val validIds = jobs.map { it.id }.toSet()
+        val matches = buildList {
+            if (matchesArr != null) {
+                for (i in 0 until matchesArr.length()) {
+                    val obj = matchesArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("jobId", "")
+                    if (id in validIds) {
+                        add(
+                            AiJobRankMatch(
+                                jobId = id,
+                                relevanceScore = obj.optInt("relevanceScore", 70).coerceIn(0, 100),
+                                matchReason = obj.optString("matchReason", "Matches your search criteria.")
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return AiJobSearchResult(
+            searchSummary = json.optString("searchSummary", "AI ranked opportunities matching \"$query\"."),
+            suggestedSkills = List(skillsArr?.length() ?: 0) { skillsArr!!.getString(it) },
+            verifiedPreferred = json.optBoolean("verifiedPreferred", false),
+            matchedJobs = matches.sortedByDescending { it.relevanceScore }
+        )
+    }
+
+    suspend fun parseJobPostFromText(rawText: String): ParsedJobDraft {
+        val prompt = """
+            Extract structured job vacancy details from the following pasted text for WorkBridge:
+            ---
+            ${rawText.take(3500)}
+            ---
+        """.trimIndent()
+        val jsonStr = runWithFallback(primaryJobParseModel, fallbackJobParseModel) { model ->
+            val sb = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                sb.append(chunk.text.orEmpty())
+            }
+            sb.toString()
+        }
+        val json = JSONObject(jsonStr)
+        val skillsArr = json.optJSONArray("skills")
+        return ParsedJobDraft(
+            title = json.optString("title", "").ifBlank { "Global Remote Opportunity" },
+            companyName = json.optString("companyName", ""),
+            category = json.optString("category", "Software Development"),
+            country = json.optString("country", "Global / Remote"),
+            city = json.optString("city", "Remote"),
+            workplaceType = json.optString("workplaceType", "REMOTE"),
+            employmentType = json.optString("employmentType", "Full-time"),
+            experienceLevel = json.optString("experienceLevel", "Mid-Level (3-5 yrs)"),
+            salaryMin = json.optLong("salaryMin", 0L).coerceAtLeast(0L),
+            salaryMax = json.optLong("salaryMax", 0L).coerceAtLeast(0L),
+            currency = json.optString("currency", "USD").ifBlank { "USD" },
+            skills = List(skillsArr?.length() ?: 0) { skillsArr!!.getString(it) },
+            description = json.optString("description", rawText.take(1500))
         )
     }
 }

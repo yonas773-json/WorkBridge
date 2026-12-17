@@ -7,7 +7,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- GLOBAL HELPERS ---
+    // --- GLOBAL HELPERS & ZERO-TRUST RBAC ---
     function isSignedIn() {
       return request.auth != null;
     }
@@ -28,10 +28,38 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Authoritative server-verified admin/moderator check from /admins/{uid}.
+    // NEVER grant admin privileges based solely on email address or client claims.
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data;
+    }
+
+    function hasActiveAdminRecord() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+             adminDoc().status == 'ACTIVE';
+    }
+
+    function adminRole() {
+      return adminDoc().role;
+    }
+
+    function isSuperAdmin() {
+      return hasActiveAdminRecord() && adminRole() == 'SUPER_ADMIN';
+    }
+
     function isAdmin() {
+      return hasActiveAdminRecord() && adminRole() in ['SUPER_ADMIN', 'ADMIN'];
+    }
+
+    function isStaff() {
+      return hasActiveAdminRecord() && adminRole() in ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'];
+    }
+
+    function isAccountActive() {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'yonasinternetexam2@gmail.com' && request.auth.token.email_verified == true)
+        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', 'ACTIVE') == 'ACTIVE'
       );
     }
 
@@ -43,10 +71,11 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-             data.role in ['JOB_SEEKER', 'EMPLOYER', 'FREELANCER', 'RECRUITER', 'ADMIN'] &&
+             data.role in ['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'EMPLOYER', 'JOB_SEEKER', 'FREELANCER', 'RECRUITER'] &&
              data.country is string && data.country.size() >= 1 && data.country.size() <= 80 &&
              data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12 &&
              data.language is string && data.language.size() >= 1 && data.language.size() <= 30 &&
+             (!('accountStatus' in data) || data.accountStatus in ['ACTIVE', 'SUSPENDED']) &&
              (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
              (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
              (!('headline' in data) || (data.headline is string && data.headline.size() <= 160)) &&
@@ -61,6 +90,38 @@ service cloud.firestore {
              (!('completionPercent' in data) || (data.completionPercent is int && data.completionPercent >= 0 && data.completionPercent <= 100));
     }
 
+    function isValidAdminAssignment(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.role in ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'] &&
+             data.status in ['ACTIVE', 'SUSPENDED'] &&
+             data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128;
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 40 &&
+             data.categories[0] is string &&
+             data.aiSearchEnabled is bool &&
+             data.aiCareerMentorEnabled is bool &&
+             data.aiCvCoachEnabled is bool &&
+             data.aiScamCheckEnabled is bool &&
+             data.requireJobApproval is bool &&
+             data.maintenanceMode is bool &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128;
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128 &&
+             data.actorEmail is string && data.actorEmail.size() <= 160 &&
+             data.actorRole in ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'] &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.targetLabel is string && data.targetLabel.size() <= 160 &&
+             data.details is string && data.details.size() <= 600;
+    }
+
     function isValidSavedJob(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.jobId is string && data.jobId.size() >= 1 && data.jobId.size() <= 128 &&
@@ -73,7 +134,7 @@ service cloud.firestore {
     function isValidResume(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
-             data.templateStyle in ['EXECUTIVE', 'MODERN_TEAL', 'MINIMAL'] &&
+             data.templateStyle in ['EXECUTIVE', 'MODERN_TEAL', 'MINIMAL', 'CREATIVE_ACCENT', 'ACADEMIC_CLASSIC'] &&
              data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
              (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
              (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
@@ -122,7 +183,7 @@ service cloud.firestore {
              data.employmentType is string && data.employmentType.size() >= 2 && data.employmentType.size() <= 40 &&
              data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12 &&
              data.description is string && data.description.size() >= 10 && data.description.size() <= 4000 &&
-             data.status in ['ACTIVE', 'PAUSED', 'FLAGGED', 'CLOSED'] &&
+             data.status in ['ACTIVE', 'PAUSED', 'FLAGGED', 'CLOSED', 'PENDING_APPROVAL', 'SUSPENDED', 'REJECTED'] &&
              (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
              (!('experienceLevel' in data) || (data.experienceLevel is string && data.experienceLevel.size() <= 50)) &&
              (!('educationLevel' in data) || (data.educationLevel is string && data.educationLevel.size() <= 60)) &&
@@ -161,7 +222,7 @@ service cloud.firestore {
              data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
              data.description is string && data.description.size() >= 10 && data.description.size() <= 3500 &&
              data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12 &&
-             data.status in ['ACTIVE', 'IN_PROGRESS', 'COMPLETED', 'CLOSED'] &&
+             data.status in ['ACTIVE', 'IN_PROGRESS', 'COMPLETED', 'CLOSED', 'SUSPENDED'] &&
              (!('budgetMin' in data) || (data.budgetMin is int && data.budgetMin >= 0)) &&
              (!('budgetMax' in data) || (data.budgetMax is int && data.budgetMax >= 0)) &&
              (!('skills' in data) || isBoundedStringList(data.skills, 20)) &&
@@ -176,7 +237,7 @@ service cloud.firestore {
              data.serviceTitle is string && data.serviceTitle.size() >= 2 && data.serviceTitle.size() <= 140 &&
              data.category is string && data.category.size() >= 2 && data.category.size() <= 80 &&
              data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12 &&
-             data.status in ['ACTIVE', 'PAUSED'] &&
+             data.status in ['ACTIVE', 'PAUSED', 'SUSPENDED'] &&
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 1500)) &&
              (!('hourlyRate' in data) || (data.hourlyRate is int && data.hourlyRate >= 0)) &&
              (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
@@ -238,10 +299,59 @@ service cloud.firestore {
              data.status in ['ACTIVE', 'REMOVED'];
     }
 
-    // --- ADMINS COLLECTION (READ-ONLY FOR CLIENTS) ---
+    // --- ADMINS COLLECTION (SERVER-ASSIGNED SUPER_ADMIN, MANAGED BY SUPER_ADMIN) ---
     match /admins/{adminId} {
-      allow get: if isOwner(adminId) || isAdmin();
-      allow list, create, update, delete: if false;
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(adminId) && isSuperAdmin() &&
+                       adminId != request.auth.uid &&
+                       incoming().userId == adminId &&
+                       incoming().role in ['ADMIN', 'MODERATOR'] &&
+                       incoming().assignedBy == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'email', 'displayName', 'role', 'status', 'assignedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'role', 'status', 'assignedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidAdminAssignment(incoming());
+      allow update: if isValidId(adminId) && isSuperAdmin() &&
+                       adminId != request.auth.uid &&
+                       existing().role != 'SUPER_ADMIN' &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().role in ['ADMIN', 'MODERATOR'] &&
+                       incoming().assignedBy == request.auth.uid &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'assignedBy', 'updatedAt']) &&
+                       isValidAdminAssignment(incoming());
+      allow delete: if isValidId(adminId) && isSuperAdmin() &&
+                       adminId != request.auth.uid &&
+                       existing().role != 'SUPER_ADMIN';
+    }
+
+    // --- PLATFORM SYSTEM CONFIGURATION (SUPER_ADMIN WRITE ONLY) ---
+    match /system_config/{configId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isValidId(configId) && configId == 'platform' &&
+                               isSuperAdmin() &&
+                               incoming().updatedBy == request.auth.uid &&
+                               incoming().keys().hasAll(['categories', 'aiSearchEnabled', 'aiCareerMentorEnabled', 'aiCvCoachEnabled', 'aiScamCheckEnabled', 'requireJobApproval', 'maintenanceMode', 'updatedBy', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['categories', 'aiSearchEnabled', 'aiCareerMentorEnabled', 'aiCvCoachEnabled', 'aiScamCheckEnabled', 'requireJobApproval', 'maintenanceMode', 'updatedBy', 'updatedAt']) &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                               isValidPlatformConfig(incoming());
+      allow delete: if false;
+    }
+
+    // --- ADMINISTRATIVE AUDIT LOGS (IMMUTABLE) ---
+    match /audit_logs/{logId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(logId) && isStaff() &&
+                       incoming().actorId == request.auth.uid &&
+                       incoming().actorRole == adminRole() &&
+                       incoming().keys().hasAll(['actorId', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'targetLabel', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorId', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'targetLabel', 'details', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       isValidAuditLog(incoming());
+      allow update, delete: if false;
     }
 
     // --- USERS & SUBCOLLECTIONS ---
@@ -251,24 +361,41 @@ service cloud.firestore {
       allow create: if isValidId(userId) && isOwner(userId) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'role', 'country', 'currency', 'language', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'headline', 'bio', 'country', 'city', 'currency', 'timezone', 'language', 'experienceLevel', 'educationLevel', 'skills', 'photoUrl', 'verified', 'completionPercent', 'createdAt', 'updatedAt']) &&
-                       (incoming().role != 'ADMIN' || isAdmin()) &&
-                       (!('verified' in incoming()) || incoming().verified == false || isAdmin()) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'phone', 'role', 'accountStatus', 'headline', 'bio', 'country', 'city', 'currency', 'timezone', 'language', 'experienceLevel', 'educationLevel', 'skills', 'photoUrl', 'verified', 'completionPercent', 'createdAt', 'updatedAt']) &&
+                       (incoming().role in ['JOB_SEEKER', 'EMPLOYER', 'FREELANCER'] || isSuperAdmin()) &&
+                       (!('verified' in incoming()) || incoming().verified == false || isSuperAdmin()) &&
+                       (!('accountStatus' in incoming()) || incoming().accountStatus == 'ACTIVE' || isSuperAdmin()) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidUserProfile(incoming());
       allow update: if isValidId(userId) && isSignedIn() && isValidUserProfile(incoming()) && (
-                       isAdmin() || (
-                         isOwner(userId) &&
+                       (
+                         isSuperAdmin() &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                         incoming().role != 'ADMIN' &&
+                         (userId != request.auth.uid || incoming().role == existing().role)
+                       ) || (
+                         isAdmin() &&
+                         !(existing().role in ['SUPER_ADMIN', 'ADMIN', 'MODERATOR']) &&
+                         !exists(/databases/$(database)/documents/admins/$(userId)) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().role == existing().role &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'verified', 'updatedAt'])
+                       ) || (
+                         isOwner(userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().role == existing().role &&
                          (!('verified' in incoming()) || incoming().verified == existing().get('verified', false)) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'role', 'headline', 'bio', 'country', 'city', 'currency', 'timezone', 'language', 'experienceLevel', 'educationLevel', 'skills', 'photoUrl', 'completionPercent', 'updatedAt'])
+                         (!('accountStatus' in incoming()) || incoming().accountStatus == existing().get('accountStatus', 'ACTIVE')) &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'headline', 'bio', 'country', 'city', 'currency', 'timezone', 'language', 'experienceLevel', 'educationLevel', 'skills', 'photoUrl', 'completionPercent', 'updatedAt'])
                        )
                      );
-      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) && (isOwner(userId) || (isSuperAdmin() && userId != request.auth.uid));
 
       match /saved_jobs/{jobId} {
         allow get: if isValidId(userId) && isValidId(jobId) && isOwner(userId);
@@ -327,10 +454,10 @@ service cloud.firestore {
     // --- COMPANIES ---
     match /companies/{companyId} {
       allow get: if isValidId(companyId) && isSignedIn() &&
-                    (existing().status == 'ACTIVE' || existing().ownerId == request.auth.uid || isAdmin());
+                    (existing().status == 'ACTIVE' || existing().ownerId == request.auth.uid || isStaff());
       allow list: if isSignedIn() &&
-                     (resource.data.status == 'ACTIVE' || resource.data.ownerId == request.auth.uid || isAdmin());
-      allow create: if isValidId(companyId) && isSignedIn() &&
+                     (resource.data.status == 'ACTIVE' || resource.data.ownerId == request.auth.uid || isStaff());
+      allow create: if isValidId(companyId) && isAccountActive() &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().verificationStatus == 'PENDING' &&
                        incoming().status == 'ACTIVE' &&
@@ -340,7 +467,13 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidCompany(incoming());
       allow update: if isValidId(companyId) && isSignedIn() && isValidCompany(incoming()) && (
-                       isAdmin() || (
+                       (
+                         isAdmin() &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+                       ) || (
+                         isAccountActive() &&
                          existing().ownerId == request.auth.uid &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
@@ -350,17 +483,18 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'industry', 'country', 'city', 'website', 'description', 'size', 'logoUrl', 'updatedAt'])
                        )
                      );
-      allow delete: if isValidId(companyId) && (isOwner(existing().ownerId) || isAdmin());
+      allow delete: if isValidId(companyId) && (isOwner(existing().ownerId) || isSuperAdmin());
     }
 
     // --- JOBS ---
     match /jobs/{jobId} {
       allow get: if isValidId(jobId) && isSignedIn() &&
-                    (existing().status == 'ACTIVE' || existing().ownerId == request.auth.uid || isAdmin());
+                    (existing().status == 'ACTIVE' || existing().ownerId == request.auth.uid || isStaff());
       allow list: if isSignedIn() &&
-                     (resource.data.status == 'ACTIVE' || resource.data.ownerId == request.auth.uid || isAdmin());
-      allow create: if isValidId(jobId) && isSignedIn() &&
+                     (resource.data.status == 'ACTIVE' || resource.data.ownerId == request.auth.uid || isStaff());
+      allow create: if isValidId(jobId) && isAccountActive() &&
                        incoming().ownerId == request.auth.uid &&
+                       incoming().status in ['ACTIVE', 'PENDING_APPROVAL'] &&
                        incoming().keys().hasAll(['ownerId', 'companyId', 'companyName', 'title', 'category', 'country', 'workplaceType', 'employmentType', 'currency', 'description', 'status', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['ownerId', 'companyId', 'companyName', 'companyVerified', 'title', 'category', 'country', 'city', 'workplaceType', 'employmentType', 'experienceLevel', 'educationLevel', 'salaryMin', 'salaryMax', 'currency', 'description', 'responsibilities', 'qualifications', 'requiredSkills', 'applicationDeadline', 'applicationMethod', 'scamRiskFlag', 'scamRiskNote', 'sampleListing', 'status', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -369,11 +503,27 @@ service cloud.firestore {
                        exists(/databases/$(database)/documents/companies/$(incoming().companyId)) &&
                        get(/databases/$(database)/documents/companies/$(incoming().companyId)).data.ownerId == request.auth.uid;
       allow update: if isValidId(jobId) && isSignedIn() && isValidJob(incoming()) && (
-                       isAdmin() || (
+                       (
+                         isAdmin() &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+                       ) || (
+                         isStaff() &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().companyId == existing().companyId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().status in ['FLAGGED', 'PAUSED', 'PENDING_APPROVAL'] &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'scamRiskFlag', 'scamRiskNote', 'updatedAt'])
+                       ) || (
+                         isAccountActive() &&
                          existing().ownerId == request.auth.uid &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().companyId == existing().companyId &&
                          incoming().createdAt == existing().createdAt &&
+                         (!(existing().status in ['PENDING_APPROVAL', 'FLAGGED', 'SUSPENDED', 'REJECTED']) || incoming().status == existing().status) &&
+                         incoming().status in ['ACTIVE', 'PAUSED', 'CLOSED', existing().status] &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'country', 'city', 'workplaceType', 'employmentType', 'experienceLevel', 'educationLevel', 'salaryMin', 'salaryMax', 'currency', 'description', 'responsibilities', 'qualifications', 'requiredSkills', 'applicationDeadline', 'applicationMethod', 'status', 'updatedAt'])
                        )
@@ -387,7 +537,7 @@ service cloud.firestore {
                     (existing().applicantId == request.auth.uid || existing().employerId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() &&
                      (resource.data.applicantId == request.auth.uid || resource.data.employerId == request.auth.uid || isAdmin());
-      allow create: if isValidId(applicationId) && isSignedIn() &&
+      allow create: if isValidId(applicationId) && isAccountActive() &&
                        incoming().applicantId == request.auth.uid &&
                        incoming().status == 'SUBMITTED' &&
                        incoming().keys().hasAll(['jobId', 'jobTitle', 'companyName', 'applicantId', 'applicantName', 'employerId', 'status', 'createdAt', 'updatedAt']) &&
@@ -399,6 +549,7 @@ service cloud.firestore {
                        get(/databases/$(database)/documents/jobs/$(incoming().jobId)).data.ownerId == incoming().employerId;
       allow update: if isValidId(applicationId) && isSignedIn() && isValidApplication(incoming()) && (
                        isAdmin() || (
+                         isAccountActive() &&
                          !(existing().status in ['ACCEPTED', 'REJECTED', 'WITHDRAWN']) &&
                          incoming().jobId == existing().jobId &&
                          incoming().applicantId == existing().applicantId &&
@@ -414,16 +565,16 @@ service cloud.firestore {
                          )
                        )
                      );
-      allow delete: if isValidId(applicationId) && (isOwner(existing().applicantId) || isAdmin());
+      allow delete: if isValidId(applicationId) && (isOwner(existing().applicantId) || isSuperAdmin());
     }
 
     // --- FREELANCE PROJECTS ---
     match /freelance_projects/{projectId} {
       allow get: if isValidId(projectId) && isSignedIn() &&
-                    (existing().status == 'ACTIVE' || existing().ownerId == request.auth.uid || existing().get('assignedFreelancerId', '') == request.auth.uid || isAdmin());
+                    (existing().status == 'ACTIVE' || existing().ownerId == request.auth.uid || existing().get('assignedFreelancerId', '') == request.auth.uid || isStaff());
       allow list: if isSignedIn() &&
-                     (resource.data.status == 'ACTIVE' || resource.data.ownerId == request.auth.uid || resource.data.assignedFreelancerId == request.auth.uid || isAdmin());
-      allow create: if isValidId(projectId) && isSignedIn() &&
+                     (resource.data.status == 'ACTIVE' || resource.data.ownerId == request.auth.uid || resource.data.assignedFreelancerId == request.auth.uid || isStaff());
+      allow create: if isValidId(projectId) && isAccountActive() &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().status == 'ACTIVE' &&
                        incoming().keys().hasAll(['ownerId', 'ownerName', 'title', 'category', 'description', 'currency', 'status', 'createdAt', 'updatedAt']) &&
@@ -433,7 +584,8 @@ service cloud.firestore {
                        isValidFreelanceProject(incoming());
       allow update: if isValidId(projectId) && isSignedIn() && isValidFreelanceProject(incoming()) && (
                        isAdmin() || (
-                         existing().status != 'CLOSED' &&
+                         isAccountActive() &&
+                         !(existing().status in ['CLOSED', 'SUSPENDED']) &&
                          existing().ownerId == request.auth.uid &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
@@ -447,12 +599,13 @@ service cloud.firestore {
     // --- FREELANCER PROFILES ---
     match /freelancer_profiles/{profileId} {
       allow get: if isValidId(profileId) && isSignedIn() &&
-                    (existing().status == 'ACTIVE' || existing().ownerId == request.auth.uid || isAdmin());
+                    (existing().status == 'ACTIVE' || existing().ownerId == request.auth.uid || isStaff());
       allow list: if isSignedIn() &&
-                     (resource.data.status == 'ACTIVE' || resource.data.ownerId == request.auth.uid || isAdmin());
-      allow create: if isValidId(profileId) && isSignedIn() &&
+                     (resource.data.status == 'ACTIVE' || resource.data.ownerId == request.auth.uid || isStaff());
+      allow create: if isValidId(profileId) && isAccountActive() &&
                        profileId == request.auth.uid &&
                        incoming().ownerId == request.auth.uid &&
+                       incoming().status == 'ACTIVE' &&
                        incoming().keys().hasAll(['ownerId', 'displayName', 'serviceTitle', 'category', 'currency', 'status', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['ownerId', 'displayName', 'serviceTitle', 'category', 'bio', 'hourlyRate', 'currency', 'country', 'skills', 'portfolioLinks', 'ratingAvg', 'reviewCount', 'status', 'createdAt', 'updatedAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
@@ -460,9 +613,12 @@ service cloud.firestore {
                        isValidFreelancerProfile(incoming());
       allow update: if isValidId(profileId) && isSignedIn() && isValidFreelancerProfile(incoming()) && (
                        isAdmin() || (
+                         isAccountActive() &&
+                         existing().status != 'SUSPENDED' &&
                          existing().ownerId == request.auth.uid &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         incoming().status in ['ACTIVE', 'PAUSED'] &&
                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'serviceTitle', 'category', 'bio', 'hourlyRate', 'currency', 'country', 'skills', 'portfolioLinks', 'status', 'updatedAt'])
                        )
@@ -476,7 +632,7 @@ service cloud.firestore {
                     (existing().freelancerId == request.auth.uid || existing().clientId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() &&
                      (resource.data.freelancerId == request.auth.uid || resource.data.clientId == request.auth.uid || isAdmin());
-      allow create: if isValidId(proposalId) && isSignedIn() &&
+      allow create: if isValidId(proposalId) && isAccountActive() &&
                        incoming().freelancerId == request.auth.uid &&
                        incoming().status == 'SUBMITTED' &&
                        incoming().keys().hasAll(['projectId', 'projectTitle', 'clientId', 'freelancerId', 'freelancerName', 'coverLetter', 'currency', 'status', 'createdAt', 'updatedAt']) &&
@@ -488,6 +644,7 @@ service cloud.firestore {
                        get(/databases/$(database)/documents/freelance_projects/$(incoming().projectId)).data.ownerId == incoming().clientId;
       allow update: if isValidId(proposalId) && isSignedIn() && isValidProposal(incoming()) && (
                        isAdmin() || (
+                         isAccountActive() &&
                          !(existing().status in ['ACCEPTED', 'REJECTED', 'WITHDRAWN']) &&
                          incoming().projectId == existing().projectId &&
                          incoming().clientId == existing().clientId &&
@@ -512,7 +669,7 @@ service cloud.firestore {
                     (request.auth.uid in existing().participantIds || isAdmin());
       allow list: if isSignedIn() &&
                      (request.auth.uid in resource.data.participantIds || isAdmin());
-      allow create: if isValidId(conversationId) && isSignedIn() &&
+      allow create: if isValidId(conversationId) && isAccountActive() &&
                        request.auth.uid in incoming().participantIds &&
                        incoming().lastSenderId == request.auth.uid &&
                        incoming().keys().hasAll(['participantIds', 'participantNames', 'lastMessage', 'lastSenderId', 'createdAt', 'updatedAt']) &&
@@ -520,7 +677,7 @@ service cloud.firestore {
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidConversation(incoming());
-      allow update: if isValidId(conversationId) && isSignedIn() &&
+      allow update: if isValidId(conversationId) && isAccountActive() &&
                        isValidConversation(incoming()) &&
                        request.auth.uid in existing().participantIds &&
                        incoming().participantIds == existing().participantIds &&
@@ -528,14 +685,14 @@ service cloud.firestore {
                        incoming().lastSenderId == request.auth.uid &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderId', 'updatedAt']);
-      allow delete: if isValidId(conversationId) && isAdmin();
+      allow delete: if isValidId(conversationId) && isSuperAdmin();
 
       match /messages/{messageId} {
         allow get: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() &&
                       (request.auth.uid in existing().participantIds || isAdmin());
         allow list: if isValidId(conversationId) && isSignedIn() &&
                        (request.auth.uid in resource.data.participantIds || isAdmin());
-        allow create: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() &&
+        allow create: if isValidId(conversationId) && isValidId(messageId) && isAccountActive() &&
                          incoming().conversationId == conversationId &&
                          incoming().senderId == request.auth.uid &&
                          request.auth.uid in incoming().participantIds &&
@@ -554,16 +711,16 @@ service cloud.firestore {
                          incoming().body == existing().body &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['readBy']);
-        allow delete: if isValidId(conversationId) && isValidId(messageId) && isAdmin();
+        allow delete: if isValidId(conversationId) && isValidId(messageId) && isSuperAdmin();
       }
     }
 
     // --- REPORTS (TRUST & MODERATION) ---
     match /reports/{reportId} {
       allow get: if isValidId(reportId) && isSignedIn() &&
-                    (existing().reporterId == request.auth.uid || isAdmin());
+                    (existing().reporterId == request.auth.uid || isStaff());
       allow list: if isSignedIn() &&
-                     (resource.data.reporterId == request.auth.uid || isAdmin());
+                     (resource.data.reporterId == request.auth.uid || isStaff());
       allow create: if isValidId(reportId) && isSignedIn() &&
                        incoming().reporterId == request.auth.uid &&
                        incoming().status == 'OPEN' &&
@@ -572,21 +729,21 @@ service cloud.firestore {
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        isValidReport(incoming());
-      allow update: if isValidId(reportId) && isSignedIn() && isValidReport(incoming()) && isAdmin() &&
+      allow update: if isValidId(reportId) && isSignedIn() && isValidReport(incoming()) && isStaff() &&
                        incoming().reporterId == existing().reporterId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'aiRiskSummary', 'updatedAt']);
-      allow delete: if isValidId(reportId) && isAdmin();
+      allow delete: if isValidId(reportId) && isSuperAdmin();
     }
 
     // --- REVIEWS ---
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId) && isSignedIn() &&
-                    (existing().status == 'ACTIVE' || existing().reviewerId == request.auth.uid || isAdmin());
+                    (existing().status == 'ACTIVE' || existing().reviewerId == request.auth.uid || isStaff());
       allow list: if isSignedIn() &&
-                     (resource.data.status == 'ACTIVE' || resource.data.reviewerId == request.auth.uid || isAdmin());
-      allow create: if isValidId(reviewId) && isSignedIn() &&
+                     (resource.data.status == 'ACTIVE' || resource.data.reviewerId == request.auth.uid || isStaff());
+      allow create: if isValidId(reviewId) && isAccountActive() &&
                        incoming().reviewerId == request.auth.uid &&
                        incoming().targetUserId != request.auth.uid &&
                        incoming().status == 'ACTIVE' &&
@@ -594,7 +751,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['targetUserId', 'reviewerId', 'reviewerName', 'rating', 'comment', 'status', 'createdAt']) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        isValidReview(incoming());
-      allow update: if isValidId(reviewId) && isSignedIn() && isValidReview(incoming()) && isAdmin() &&
+      allow update: if isValidId(reviewId) && isSignedIn() && isValidReview(incoming()) && isStaff() &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
       allow delete: if isValidId(reviewId) && (isOwner(existing().reviewerId) || isAdmin());
     }

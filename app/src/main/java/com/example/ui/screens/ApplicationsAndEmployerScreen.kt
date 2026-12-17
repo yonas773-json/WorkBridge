@@ -358,6 +358,7 @@ fun EmployerHubScreen(
     myJobsState: UiState<List<JobListing>>,
     employerAppsState: UiState<List<JobApplication>>,
     scamRiskState: UiState<ScamRiskAssessment>?,
+    categories: List<String> = WorkBridgeCatalog.jobCategories,
     isBusy: Boolean,
     onBack: () -> Unit,
     onCreateCompany: (Company, () -> Unit) -> Unit,
@@ -498,7 +499,7 @@ fun EmployerHubScreen(
 
     if (showCreateCompany) {
         var name by remember { mutableStateOf("") }
-        var industry by remember { mutableStateOf(WorkBridgeCatalog.jobCategories.first()) }
+        var industry by remember { mutableStateOf(categories.firstOrNull() ?: WorkBridgeCatalog.jobCategories.first()) }
         var country by remember { mutableStateOf(profile?.country ?: "Global / Remote") }
         var city by remember { mutableStateOf("") }
         var website by remember { mutableStateOf("") }
@@ -520,7 +521,7 @@ fun EmployerHubScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Company Name") }, singleLine = true)
-                    DropdownSelector("Industry", WorkBridgeCatalog.jobCategories, industry, { industry = it })
+                    DropdownSelector("Industry", categories, industry, { industry = it })
                     DropdownSelector("Country", WorkBridgeCatalog.countries, country, { country = it })
                     OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true)
                     OutlinedTextField(value = website, onValueChange = { website = it }, label = { Text("Official Website") }, singleLine = true)
@@ -559,7 +560,7 @@ fun EmployerHubScreen(
     if (showCreateJob && companies.isNotEmpty()) {
         var selectedCompanyName by remember { mutableStateOf(companies.first().name) }
         var title by remember { mutableStateOf("") }
-        var category by remember { mutableStateOf(WorkBridgeCatalog.jobCategories.first()) }
+        var category by remember { mutableStateOf(categories.firstOrNull() ?: WorkBridgeCatalog.jobCategories.first()) }
         var country by remember { mutableStateOf(profile?.country ?: "Global / Remote") }
         var city by remember { mutableStateOf("") }
         var workplace by remember { mutableStateOf(WorkplaceType.REMOTE.name) }
@@ -583,7 +584,7 @@ fun EmployerHubScreen(
                 ) {
                     DropdownSelector("Company", companies.map { it.name }, selectedCompanyName, { selectedCompanyName = it })
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Job Title") }, singleLine = true)
-                    DropdownSelector("Category", WorkBridgeCatalog.jobCategories, category, { category = it })
+                    DropdownSelector("Category", categories, category, { category = it })
                     DropdownSelector("Workplace", WorkplaceType.entries.map { it.name }, workplace, { workplace = it })
                     DropdownSelector("Employment Type", WorkBridgeCatalog.employmentTypes, empType, { empType = it })
                     DropdownSelector("Experience", WorkBridgeCatalog.experienceLevels, expLevel, { expLevel = it })

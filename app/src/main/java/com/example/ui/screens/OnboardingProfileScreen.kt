@@ -45,18 +45,13 @@ fun OnboardingProfileScreen(
     initialName: String,
     initialEmail: String,
     initialPhotoUrl: String,
-    isVerifiedAdmin: Boolean,
     isBusy: Boolean,
     onSaveProfile: (UserProfile) -> Unit
 ) {
-    val availableRoles = remember(isVerifiedAdmin) {
-        if (isVerifiedAdmin) UserRole.entries else UserRole.entries.filter { it != UserRole.ADMIN }
-    }
+    val availableRoles = remember { UserRole.selfSelectableRoles }
 
     var displayName by remember { mutableStateOf(initialName.ifBlank { "WorkBridge Member" }) }
-    var selectedRole by remember {
-        mutableStateOf(if (isVerifiedAdmin) UserRole.ADMIN else UserRole.JOB_SEEKER)
-    }
+    var selectedRole by remember { mutableStateOf(UserRole.JOB_SEEKER) }
     var headline by remember { mutableStateOf("") }
     var country by remember { mutableStateOf("Ethiopia") }
     var city by remember { mutableStateOf("") }
@@ -87,7 +82,7 @@ fun OnboardingProfileScreen(
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = "Choose how you want to use WorkBridge. You can switch roles or update global preferences anytime.",
+                text = "Choose how you want to use WorkBridge. Administrative roles are provisioned exclusively by platform governance.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -106,7 +101,9 @@ fun OnboardingProfileScreen(
                         width = if (selected) 2.dp else 1.dp,
                         color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("onboarding_role_${role.name}")
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),

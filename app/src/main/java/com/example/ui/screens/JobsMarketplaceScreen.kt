@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,12 +28,18 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,16 +56,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.example.data.ai.AiJobSearchResult
 import com.example.data.ai.JobMatchAnalysis
+import com.example.data.ai.ParsedJobDraft
 import com.example.data.ai.ScamRiskAssessment
 import com.example.data.model.JobListing
 import com.example.data.model.Resume
@@ -82,7 +97,12 @@ fun JobsMarketplaceScreen(
     filters: JobSearchFilters,
     jobMatchState: UiState<JobMatchAnalysis>?,
     scamRiskState: UiState<ScamRiskAssessment>?,
+    aiSearchState: UiState<AiJobSearchResult>? = null,
+    aiJobDraftState: UiState<ParsedJobDraft>? = null,
+    categories: List<String> = WorkBridgeCatalog.jobCategories,
     isBusy: Boolean,
+    initialSelectedJob: JobListing? = null,
+    onConsumeInitialJob: () -> Unit = {},
     onUpdateFilters: ((JobSearchFilters) -> JobSearchFilters) -> Unit,
     onLoadMore: () -> Unit,
     onToggleSave: (JobListing, Boolean) -> Unit,
@@ -92,10 +112,22 @@ fun JobsMarketplaceScreen(
     onClearAnalyses: () -> Unit,
     onReportJob: (JobListing, String, String, String) -> Unit,
     onMessageEmployer: (JobListing, String) -> Unit,
-    onLoadSampleData: () -> Unit
+    onLoadSampleData: () -> Unit,
+    onAiSearch: (String) -> Unit = {},
+    onClearAiSearch: () -> Unit = {},
+    onQuickUploadJob: (String, JobListing, () -> Unit) -> Unit = { _, _, _ -> },
+    onParseJobWithAi: (String) -> Unit = {},
+    onClearAiJobDraft: () -> Unit = {}
 ) {
-    var selectedJob by remember { mutableStateOf<JobListing?>(null) }
+    var selectedJob by remember { mutableStateOf<JobListing?>(initialSelectedJob) }
+    LaunchedEffect(initialSelectedJob) {
+        if (initialSelectedJob != null) {
+            selectedJob = initialSelectedJob
+            onConsumeInitialJob()
+        }
+    }
     var showFilterDialog by remember { mutableStateOf(false) }
+    var showUploadJobDialog by remember { mutableStateOf(false) }
 
     if (selectedJob != null) {
         BackHandler {
@@ -149,13 +181,35 @@ fun JobsMarketplaceScreen(
                 OutlinedTextField(
                     value = filters.query,
                     onValueChange = { q -> onUpdateFilters { it.copy(query = q) } },
-                    placeholder = { Text("Search role, skill, company, city...") },
+                    placeholder = { Text("AI search or role, skill, city...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
+                    trailingIcon = {
+                        if (filters.query.isNotBlank() || aiSearchState != null) {
+                            IconButton(onClick = {
+                                onUpdateFilters { it.copy(query = "") }
+                                onClearAiSearch()
+                            }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onAiSearch(filters.query) }),
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("job_search_input")
                 )
+                Button(
+                    onClick = { onAiSearch(filters.query) },
+                    modifier = Modifier
+                        .height(54.dp)
+                        .testTag("ai_search_button")
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = "AI Search", modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("AI")
+                }
                 FilledTonalButton(
                     onClick = { showFilterDialog = true },
                     modifier = Modifier
@@ -166,11 +220,37 @@ fun JobsMarketplaceScreen(
                 }
             }
 
-            // Quick Workplace & Category chips
+            // Quick Verified, Upload, Workplace & Category chips
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                FilterChip(
+                    selected = filters.verifiedOnly,
+                    onClick = { onUpdateFilters { it.copy(verifiedOnly = !it.verifiedOnly) } },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Verified Only") },
+                    modifier = Modifier.testTag("verified_jobs_chip")
+                )
+                AssistChip(
+                    onClick = { showUploadJobDialog = true },
+                    leadingIcon = {
+                        Icon(Icons.Filled.PostAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Upload Job") },
+                    modifier = Modifier.testTag("upload_job_chip")
+                )
+                AssistChip(
+                    onClick = onLoadSampleData,
+                    enabled = !isBusy,
+                    leadingIcon = {
+                        Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
+                    label = { Text("Upload Verified Pack") },
+                    modifier = Modifier.testTag("upload_verified_pack_chip")
+                )
                 listOf("All", "REMOTE", "HYBRID", "ONSITE").forEach { mode ->
                     FilterChip(
                         selected = filters.workplace == mode,
@@ -180,7 +260,7 @@ fun JobsMarketplaceScreen(
                         }
                     )
                 }
-                WorkBridgeCatalog.jobCategories.take(8).forEach { cat ->
+                categories.take(8).forEach { cat ->
                     FilterChip(
                         selected = filters.category == cat,
                         onClick = {
@@ -189,6 +269,70 @@ fun JobsMarketplaceScreen(
                         label = { Text(cat) }
                     )
                 }
+            }
+
+            // Gemini AI Search Status / Insights Card
+            when (aiSearchState) {
+                is UiState.Loading -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Gemini AI is interpreting & ranking matching jobs...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                is UiState.Error -> {
+                    ErrorBannerCard(message = aiSearchState.message)
+                }
+                is UiState.Success -> {
+                    val res = aiSearchState.data
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = TealAccent, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("AI Smart Search (${res.matchedJobs.size} ranked)", style = MaterialTheme.typography.labelLarge)
+                                }
+                                TextButton(onClick = onClearAiSearch) { Text("Clear AI") }
+                            }
+                            Text(res.searchSummary, style = MaterialTheme.typography.bodySmall)
+                            if (res.suggestedSkills.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    res.suggestedSkills.forEach { sk ->
+                                        AssistChip(
+                                            onClick = { onUpdateFilters { it.copy(query = sk) } },
+                                            label = { Text(sk) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                null -> Unit
             }
         }
 
@@ -210,15 +354,12 @@ fun JobsMarketplaceScreen(
                 }
             }
             is UiState.Success -> {
-                val filtered = remember(jobsState.data, filters) {
-                    jobsState.data.filter { job ->
-                        val q = filters.query.trim().lowercase()
-                        val matchesQuery = q.isBlank() ||
-                            job.title.lowercase().contains(q) ||
-                            job.companyName.lowercase().contains(q) ||
-                            job.city.lowercase().contains(q) ||
-                            job.country.lowercase().contains(q) ||
-                            job.requiredSkills.any { it.lowercase().contains(q) }
+                val aiSuccess = (aiSearchState as? UiState.Success)?.data
+                val aiMatchById = remember(aiSuccess) {
+                    aiSuccess?.matchedJobs?.associateBy { it.jobId } ?: emptyMap()
+                }
+                val filtered = remember(jobsState.data, filters, aiSuccess) {
+                    val base = jobsState.data.filter { job ->
                         val matchesCategory = filters.category == "All" || job.category == filters.category
                         val matchesCountry = filters.country == "All" || job.country == filters.country
                         val matchesWorkplace = filters.workplace == "All" || job.workplaceType == filters.workplace
@@ -226,10 +367,30 @@ fun JobsMarketplaceScreen(
                         val matchesExp = filters.experienceLevel == "All" || job.experienceLevel == filters.experienceLevel
                         val matchesEdu = filters.educationLevel == "All" || job.educationLevel == filters.educationLevel
                         val matchesSalary = filters.minSalary <= 0L || job.salaryMax >= filters.minSalary || job.salaryMin >= filters.minSalary
-                        matchesQuery && matchesCategory && matchesCountry && matchesWorkplace && matchesEmp && matchesExp && matchesEdu && matchesSalary
+                        val matchesVerified = !filters.verifiedOnly || job.companyVerified
+                        if (aiSuccess != null) {
+                            (job.id in aiMatchById || aiSuccess.matchedJobs.isEmpty()) &&
+                                matchesCategory && matchesCountry && matchesWorkplace && matchesEmp && matchesExp && matchesEdu && matchesSalary && matchesVerified
+                        } else {
+                            val q = filters.query.trim().lowercase()
+                            val matchesQuery = q.isBlank() ||
+                                job.title.lowercase().contains(q) ||
+                                job.companyName.lowercase().contains(q) ||
+                                job.city.lowercase().contains(q) ||
+                                job.country.lowercase().contains(q) ||
+                                job.category.lowercase().contains(q) ||
+                                job.requiredSkills.any { it.lowercase().contains(q) }
+                            matchesQuery && matchesCategory && matchesCountry && matchesWorkplace && matchesEmp && matchesExp && matchesEdu && matchesSalary && matchesVerified
+                        }
+                    }
+                    if (aiSuccess != null && aiMatchById.isNotEmpty()) {
+                        base.sortedByDescending { aiMatchById[it.id]?.relevanceScore ?: 0 }
+                    } else {
+                        base
                     }
                 }
                 val paged = filtered.take(filters.pageLimit)
+                val verifiedTotal = remember(jobsState.data) { jobsState.data.count { it.companyVerified } }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -238,7 +399,7 @@ fun JobsMarketplaceScreen(
                 ) {
                     item {
                         Text(
-                            text = "Showing ${paged.size} of ${filtered.size} active vacancies",
+                            text = "Showing ${paged.size} of ${filtered.size} active vacancies · $verifiedTotal verified",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -316,6 +477,19 @@ fun JobsMarketplaceScreen(
                                         color = TealAccent,
                                         fontWeight = FontWeight.SemiBold
                                     )
+                                    val aiRank = aiMatchById[job.id]
+                                    if (aiRank != null) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = MaterialTheme.shapes.extraSmall
+                                        ) {
+                                            Text(
+                                                text = "AI Match ${aiRank.relevanceScore}% · ${aiRank.matchReason}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
                                     SkillChipsWrap(job.requiredSkills, maxShow = 5)
                                 }
                             }
@@ -355,7 +529,7 @@ fun JobsMarketplaceScreen(
                 ) {
                     DropdownSelector(
                         label = "Job Category",
-                        options = listOf("All") + WorkBridgeCatalog.jobCategories,
+                        options = listOf("All") + categories,
                         selected = cat,
                         onSelected = { cat = it }
                     )
@@ -410,11 +584,198 @@ fun JobsMarketplaceScreen(
             dismissButton = {
                 TextButton(onClick = {
                     onUpdateFilters { JobSearchFilters() }
+                    onClearAiSearch()
                     showFilterDialog = false
                 }) { Text("Reset") }
             }
         )
     }
+
+    if (showUploadJobDialog) {
+        QuickUploadJobDialog(
+            aiJobDraftState = aiJobDraftState,
+            categories = categories,
+            isBusy = isBusy,
+            onParseJobWithAi = onParseJobWithAi,
+            onClearAiDraft = onClearAiJobDraft,
+            onUploadJob = { companyName, job ->
+                onQuickUploadJob(companyName, job) {
+                    onClearAiJobDraft()
+                    showUploadJobDialog = false
+                }
+            },
+            onDismiss = {
+                onClearAiJobDraft()
+                showUploadJobDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuickUploadJobDialog(
+    aiJobDraftState: UiState<ParsedJobDraft>?,
+    categories: List<String>,
+    isBusy: Boolean,
+    onParseJobWithAi: (String) -> Unit,
+    onClearAiDraft: () -> Unit,
+    onUploadJob: (String, JobListing) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var pasteRawText by remember { mutableStateOf("") }
+    var companyName by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(categories.firstOrNull() ?: WorkBridgeCatalog.jobCategories.first()) }
+    var country by remember { mutableStateOf("Global / Remote") }
+    var city by remember { mutableStateOf("Remote") }
+    var workplace by remember { mutableStateOf(WorkplaceType.REMOTE.name) }
+    var empType by remember { mutableStateOf(WorkBridgeCatalog.employmentTypes.first()) }
+    var expLevel by remember { mutableStateOf(WorkBridgeCatalog.experienceLevels[2]) }
+    var currency by remember { mutableStateOf("USD") }
+    var salMin by remember { mutableStateOf("") }
+    var salMax by remember { mutableStateOf("") }
+    var skillsRaw by remember { mutableStateOf("") }
+    var desc by remember { mutableStateOf("") }
+
+    LaunchedEffect(aiJobDraftState) {
+        if (aiJobDraftState is UiState.Success) {
+            val d = aiJobDraftState.data
+            title = d.title
+            if (d.companyName.isNotBlank()) companyName = d.companyName
+            if (d.category in WorkBridgeCatalog.jobCategories) category = d.category
+            if (d.country.isNotBlank()) country = d.country
+            if (d.city.isNotBlank()) city = d.city
+            workplace = WorkplaceType.safeFrom(d.workplaceType).name
+            if (d.employmentType in WorkBridgeCatalog.employmentTypes) empType = d.employmentType
+            if (d.experienceLevel in WorkBridgeCatalog.experienceLevels) expLevel = d.experienceLevel
+            if (d.currency in WorkBridgeCatalog.currencies) currency = d.currency
+            if (d.salaryMin > 0L) salMin = d.salaryMin.toString()
+            if (d.salaryMax > 0L) salMax = d.salaryMax.toString()
+            skillsRaw = d.skills.joinToString(", ")
+            desc = d.description
+        }
+    }
+
+    val jobFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val text = try {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }?.trim().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            if (text.isNotBlank()) {
+                pasteRawText = text.take(3500)
+                onParseJobWithAi(pasteRawText)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Upload & Publish Job") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Import a job file or paste a description for Gemini AI to auto-fill, or enter fields directly.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { jobFilePicker.launch(arrayOf("text/plain", "text/*")) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Import File")
+                    }
+                    FilledTonalButton(
+                        onClick = { onParseJobWithAi(pasteRawText) },
+                        enabled = pasteRawText.trim().length >= 15,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI Auto-Fill")
+                    }
+                }
+                OutlinedTextField(
+                    value = pasteRawText,
+                    onValueChange = { pasteRawText = it },
+                    label = { Text("Optional: Paste job description for AI") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                when (aiJobDraftState) {
+                    is UiState.Loading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("Extracting job fields with Gemini AI...", style = MaterialTheme.typography.bodySmall)
+                    }
+                    is UiState.Error -> ErrorBannerCard(aiJobDraftState.message)
+                    is UiState.Success -> Text("AI filled job fields below! Review and publish.", style = MaterialTheme.typography.labelSmall, color = TealAccent)
+                    null -> Unit
+                }
+
+                HorizontalDivider()
+                OutlinedTextField(value = companyName, onValueChange = { companyName = it }, label = { Text("Company / Organization Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Job Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                DropdownSelector("Category", categories, category, { category = it })
+                DropdownSelector("Workplace", WorkplaceType.entries.map { it.name }, workplace, { workplace = it })
+                DropdownSelector("Employment Type", WorkBridgeCatalog.employmentTypes, empType, { empType = it })
+                DropdownSelector("Experience", WorkBridgeCatalog.experienceLevels, expLevel, { expLevel = it })
+                DropdownSelector("Country", WorkBridgeCatalog.countries, country, { country = it })
+                OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = salMin, onValueChange = { salMin = it.filter { c -> c.isDigit() } }, label = { Text("Min Salary") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = salMax, onValueChange = { salMax = it.filter { c -> c.isDigit() } }, label = { Text("Max Salary") }, modifier = Modifier.weight(1f), singleLine = true)
+                }
+                DropdownSelector("Currency", WorkBridgeCatalog.currencies, currency, { currency = it })
+                OutlinedTextField(value = skillsRaw, onValueChange = { skillsRaw = it }, label = { Text("Required Skills (comma separated)") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Job Description (min 10 chars)") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onUploadJob(
+                        companyName,
+                        JobListing(
+                            companyName = companyName,
+                            title = title,
+                            category = category,
+                            country = country,
+                            city = city,
+                            workplaceType = workplace,
+                            employmentType = empType,
+                            experienceLevel = expLevel,
+                            salaryMin = salMin.toLongOrNull() ?: 0L,
+                            salaryMax = salMax.toLongOrNull() ?: 0L,
+                            currency = currency,
+                            description = desc,
+                            requiredSkills = skillsRaw.split(",").map { it.trim() }.filter { it.isNotBlank() },
+                            applicationDeadline = "2027-08-30"
+                        )
+                    )
+                },
+                enabled = !isBusy && companyName.trim().length >= 2 && title.trim().length >= 2 && desc.trim().length >= 10,
+                modifier = Modifier.testTag("confirm_quick_upload_job_btn")
+            ) {
+                Text("Upload Job")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                onClearAiDraft()
+                onDismiss()
+            }) { Text("Cancel") }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

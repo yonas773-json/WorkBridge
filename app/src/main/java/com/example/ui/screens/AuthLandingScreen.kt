@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,13 +22,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,6 +55,7 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.repository.GoogleSignInButton
 import com.example.data.repository.attemptAutoSignIn
+import com.example.data.repository.openAddGoogleAccountSettings
 import com.example.ui.components.ErrorBannerCard
 import com.example.ui.components.WorkBridgeCard
 import com.example.ui.theme.DeepNavy
@@ -58,7 +64,9 @@ import com.example.ui.theme.TealAccent
 
 @Composable
 fun AuthLandingScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onEnterDemo: (String) -> Unit,
+    onOpenLegal: (LegalDocType) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -148,7 +156,7 @@ fun AuthLandingScreen(
                 }
             }
 
-            // Sign-In Card
+            // Sign-In & Preview Access Card
             WorkBridgeCard {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -160,13 +168,22 @@ fun AuthLandingScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Sign in securely with Google to unlock your role-based dashboard, CV builder, AI career mentor, and global marketplace.",
+                        text = "Sign in with Google to sync your profile, CVs, and applications, or explore the full interactive workspace immediately.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     if (errorMessage != null) {
                         ErrorBannerCard(message = errorMessage!!)
+                        TextButton(
+                            onClick = {
+                                if (!openAddGoogleAccountSettings(context)) {
+                                    errorMessage = "Please add a Google account in your device's Settings > Accounts, or use Demo Workspace below."
+                                }
+                            }
+                        ) {
+                            Text("Open Device Google Account Settings")
+                        }
                     }
 
                     GoogleSignInButton(
@@ -176,6 +193,22 @@ fun AuthLandingScreen(
                         },
                         onAuthError = { msg -> errorMessage = msg }
                     )
+
+                    OutlinedButton(
+                        onClick = { onEnterDemo("home") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("explore_demo_workspace_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Explore,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Explore Demo Workspace (No Login Needed)")
+                    }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -196,9 +229,9 @@ fun AuthLandingScreen(
                 }
             }
 
-            // Platform Capabilities Grid
+            // Clickable Platform Capabilities Grid
             Text(
-                text = "Built for every career path",
+                text = "Tap any capability to explore",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -211,13 +244,19 @@ fun AuthLandingScreen(
                     icon = Icons.Filled.WorkOutline,
                     title = "Global Jobs",
                     subtitle = "Remote, hybrid & local vacancies",
-                    modifier = Modifier.weight(1f)
+                    onClick = { onEnterDemo("jobs") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("landing_tile_jobs")
                 )
                 FeatureHighlightTile(
                     icon = Icons.Filled.Language,
                     title = "Freelance",
                     subtitle = "Proposals, milestones & ratings",
-                    modifier = Modifier.weight(1f)
+                    onClick = { onEnterDemo("freelance") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("landing_tile_freelance")
                 )
             }
             Row(
@@ -228,14 +267,41 @@ fun AuthLandingScreen(
                     icon = Icons.Filled.AutoAwesome,
                     title = "AI Career Mentor",
                     subtitle = "CVs, cover letters & interviews",
-                    modifier = Modifier.weight(1f)
+                    onClick = { onEnterDemo("ai") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("landing_tile_ai")
                 )
                 FeatureHighlightTile(
                     icon = Icons.Filled.BusinessCenter,
                     title = "Employer Hub",
                     subtitle = "Verified hiring & analytics",
-                    modifier = Modifier.weight(1f)
+                    onClick = { onEnterDemo("employer") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("landing_tile_employer")
                 )
+            }
+
+            // Legal Footer Links
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = { onOpenLegal(LegalDocType.PRIVACY_POLICY) },
+                    modifier = Modifier.testTag("landing_privacy_policy_btn")
+                ) {
+                    Text("Privacy Policy")
+                }
+                Text("·", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(
+                    onClick = { onOpenLegal(LegalDocType.TERMS_AND_CONDITIONS) },
+                    modifier = Modifier.testTag("landing_terms_btn")
+                ) {
+                    Text("Terms & Conditions")
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -248,14 +314,16 @@ private fun FeatureHighlightTile(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
+        onClick = onClick,
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Icon(

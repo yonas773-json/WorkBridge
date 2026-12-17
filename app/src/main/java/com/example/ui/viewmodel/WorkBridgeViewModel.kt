@@ -3,11 +3,15 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ai.AiJobSearchResult
 import com.example.data.ai.CvImprovementSuggestion
 import com.example.data.ai.GeminiCareerRepository
 import com.example.data.ai.JobMatchAnalysis
+import com.example.data.ai.ParsedJobDraft
 import com.example.data.ai.ScamRiskAssessment
+import com.example.data.model.AdminAssignment
 import com.example.data.model.ApplicationStatus
+import com.example.data.model.AuditLogEntry
 import com.example.data.model.ChatMessage
 import com.example.data.model.Company
 import com.example.data.model.Conversation
@@ -16,6 +20,7 @@ import com.example.data.model.FreelancerProfile
 import com.example.data.model.JobApplication
 import com.example.data.model.JobListing
 import com.example.data.model.NotificationItem
+import com.example.data.model.PlatformConfig
 import com.example.data.model.Proposal
 import com.example.data.model.ReportItem
 import com.example.data.model.Resume
@@ -23,13 +28,13 @@ import com.example.data.model.ReviewItem
 import com.example.data.model.SavedJob
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
-import com.example.data.model.WorkBridgeCatalog
 import com.example.data.repository.MarketplaceRepository
 import com.example.data.repository.UserContentRepository
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.content
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +42,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -70,6 +76,7 @@ data class JobSearchFilters(
     val experienceLevel: String = "All",
     val educationLevel: String = "All",
     val minSalary: Long = 0L,
+    val verifiedOnly: Boolean = false,
     val pageLimit: Int = 10
 )
 
@@ -80,8 +87,7 @@ class WorkBridgeViewModel(
     val currentUserId: String,
     val currentUserEmail: String,
     val currentUserDisplayName: String,
-    val currentUserPhotoUrl: String,
-    val isVerifiedAdmin: Boolean
+    val currentUserPhotoUrl: String
 ) : ViewModel() {
 
     private companion object {
@@ -104,6 +110,72 @@ class WorkBridgeViewModel(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
                 initialValue = initial
+            )
+
+    // Authoritative server-verified admin/moderator grant from /admins/{uid}
+    val myAdminGrant: StateFlow<AdminAssignment?> =
+        userRepo.observeMyAdminGrant(currentUserId)
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Admin grant check returned null", error)
+                emit(null)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = null
+            )
+
+    val effectiveStaffRole: StateFlow<UserRole?> =
+        myAdminGrant
+            .map { grant -> if (grant != null && grant.isActiveStaff()) grant.roleEnum() else null }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = null
+            )
+
+    val platformConfig: StateFlow<PlatformConfig> =
+        userRepo.observePlatformConfig()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Using default platform config", error)
+                emit(PlatformConfig())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = PlatformConfig()
+            )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> gateByRole(
+        label: String,
+        predicate: (UserRole?) -> Boolean,
+        source: () -> Flow<List<T>>
+    ): StateFlow<UiState<List<T>>> =
+        effectiveStaffRole
+            .flatMapLatest { role ->
+                if (predicate(role)) {
+                    source()
+                        .map<List<T>, UiState<List<T>>> { UiState.Success(it) }
+                        .catch { error ->
+                            val firestoreError = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()
+                            if (firestoreError == null && error is CancellationException) throw error
+                            val rootError = firestoreError ?: error
+                            Log.w(TAG, "Error observing $label", rootError)
+                            emit(UiState.Error(rootError.localizedMessage ?: "Failed to load $label"))
+                        }
+                } else {
+                    flowOf(UiState.Success(emptyList()))
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+                initialValue = UiState.Success(emptyList())
             )
 
     val userProfile: StateFlow<UiState<UserProfile?>> =
@@ -154,18 +226,50 @@ class WorkBridgeViewModel(
     val reviews: StateFlow<UiState<List<ReviewItem>>> =
         marketRepo.observeActiveReviews().toUiStateFlow(label = "reviews")
 
+    // Role-gated Administrative & Moderation Streams (never subscribed without active /admins/{uid} grant)
     val adminReports: StateFlow<UiState<List<ReportItem>>> =
-        if (isVerifiedAdmin) {
-            marketRepo.observeAdminReports().toUiStateFlow(label = "admin reports")
-        } else {
-            flowOf(emptyList<ReportItem>()).toUiStateFlow(UiState.Success(emptyList()), "admin reports")
+        gateByRole("admin reports", { it?.canModerateContent() == true }) {
+            marketRepo.observeAdminReports()
         }
 
     val adminUsers: StateFlow<UiState<List<UserProfile>>> =
-        if (isVerifiedAdmin) {
-            marketRepo.observeAllUsersForAdmin().toUiStateFlow(label = "admin users")
-        } else {
-            flowOf(emptyList<UserProfile>()).toUiStateFlow(UiState.Success(emptyList()), "admin users")
+        gateByRole("admin users", { it?.canManageUsers() == true }) {
+            marketRepo.observeAllUsersForAdmin()
+        }
+
+    val adminCompanies: StateFlow<UiState<List<Company>>> =
+        gateByRole("admin companies", { it?.canModerateContent() == true }) {
+            marketRepo.observeAllCompaniesForAdmin()
+        }
+
+    val adminJobs: StateFlow<UiState<List<JobListing>>> =
+        gateByRole("admin jobs", { it?.canModerateContent() == true }) {
+            marketRepo.observeAllJobsForAdmin()
+        }
+
+    val adminApplications: StateFlow<UiState<List<JobApplication>>> =
+        gateByRole("admin applications", { it?.canManageJobs() == true }) {
+            marketRepo.observeAllApplicationsForAdmin()
+        }
+
+    val adminFreelanceProjects: StateFlow<UiState<List<FreelanceProject>>> =
+        gateByRole("admin freelance projects", { it?.canModerateContent() == true }) {
+            marketRepo.observeAllFreelanceProjectsForAdmin()
+        }
+
+    val adminFreelancers: StateFlow<UiState<List<FreelancerProfile>>> =
+        gateByRole("admin freelancers", { it?.canModerateContent() == true }) {
+            marketRepo.observeAllFreelancersForAdmin()
+        }
+
+    val adminAssignments: StateFlow<UiState<List<AdminAssignment>>> =
+        gateByRole("admin assignments", { it?.canManageAdmins() == true }) {
+            marketRepo.observeAdminAssignments()
+        }
+
+    val auditLogs: StateFlow<UiState<List<AuditLogEntry>>> =
+        gateByRole("audit logs", { it?.canViewAuditLogs() == true }) {
+            marketRepo.observeAuditLogs()
         }
 
     private val _filters = MutableStateFlow(JobSearchFilters())
@@ -195,6 +299,12 @@ class WorkBridgeViewModel(
 
     private val _cvSuggestionState = MutableStateFlow<UiState<CvImprovementSuggestion>?>(null)
     val cvSuggestionState: StateFlow<UiState<CvImprovementSuggestion>?> = _cvSuggestionState.asStateFlow()
+
+    private val _aiSearchState = MutableStateFlow<UiState<AiJobSearchResult>?>(null)
+    val aiSearchState: StateFlow<UiState<AiJobSearchResult>?> = _aiSearchState.asStateFlow()
+
+    private val _aiJobDraftState = MutableStateFlow<UiState<ParsedJobDraft>?>(null)
+    val aiJobDraftState: StateFlow<UiState<ParsedJobDraft>?> = _aiJobDraftState.asStateFlow()
 
     fun clearActionMessage() {
         _actionMessage.value = null
@@ -332,10 +442,20 @@ class WorkBridgeViewModel(
     fun publishJob(job: JobListing, onDone: () -> Unit) {
         viewModelScope.launch {
             _isBusy.value = true
-            val result = marketRepo.createJob(job)
+            val isAdminStaff = effectiveStaffRole.value?.canManageJobs() == true
+            val initialStatus = if (platformConfig.value.requireJobApproval && !isAdminStaff) {
+                "PENDING_APPROVAL"
+            } else {
+                "ACTIVE"
+            }
+            val result = marketRepo.createJob(job, initialStatus = initialStatus)
             _isBusy.value = false
             result.onSuccess {
-                _actionMessage.value = "Vacancy published globally."
+                _actionMessage.value = if (initialStatus == "PENDING_APPROVAL") {
+                    "Vacancy submitted for administrator approval."
+                } else {
+                    "Vacancy published globally."
+                }
                 onDone()
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "Failed to publish job."
@@ -491,7 +611,7 @@ class WorkBridgeViewModel(
         viewModelScope.launch {
             marketRepo.submitReport(targetType, targetId, targetTitle, reason, details, aiRiskSummary)
                 .onSuccess {
-                    _actionMessage.value = "Report submitted for human moderation review."
+                    _actionMessage.value = "Report submitted for moderation review."
                     onDone()
                 }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not submit report." }
@@ -510,19 +630,158 @@ class WorkBridgeViewModel(
         }
     }
 
-    fun adminVerifyCompany(companyId: String, status: String) {
+    // --- RBAC-GUARDED SUPER ADMIN / ADMIN / MODERATOR ACTIONS ---
+    private fun requireActiveStaffRole(): UserRole? {
+        val role = effectiveStaffRole.value
+        if (role == null) {
+            _actionMessage.value = "Unauthorized: Active administrator assignment required."
+        }
+        return role
+    }
+
+    fun adminVerifyCompany(companyId: String, status: String, companyName: String = companyId) {
+        val actorRole = requireActiveStaffRole() ?: return
         viewModelScope.launch {
-            marketRepo.adminVerifyCompany(companyId, status)
-                .onSuccess { _actionMessage.value = "Company verification: $status." }
+            _isBusy.value = true
+            marketRepo.adminVerifyCompany(companyId, status, actorRole, companyName)
+                .onSuccess { _actionMessage.value = "Company verification updated to $status." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Admin action failed." }
+            _isBusy.value = false
         }
     }
 
-    fun adminResolveReport(reportId: String, status: String) {
+    fun adminUpdateCompanyStatus(company: Company, newStatus: String) {
+        val actorRole = requireActiveStaffRole() ?: return
         viewModelScope.launch {
-            marketRepo.adminResolveReport(reportId, status)
+            _isBusy.value = true
+            marketRepo.adminUpdateCompanyStatus(actorRole, company, newStatus)
+                .onSuccess { _actionMessage.value = "${company.name} marked $newStatus." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update company status." }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminModerateJob(job: JobListing, newStatus: String, scamFlag: Boolean? = null, scamNote: String? = null) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.adminModerateJob(actorRole, job, newStatus, scamFlag, scamNote)
+                .onSuccess { _actionMessage.value = "Job \"${job.title}\" set to $newStatus." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to moderate job." }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminEditJob(job: JobListing, onDone: () -> Unit = {}) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.adminEditJob(actorRole, job)
+                .onSuccess {
+                    _actionMessage.value = "Updated job \"${job.title}\"."
+                    onDone()
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to edit job." }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminDeleteJob(job: JobListing) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.adminDeleteJob(actorRole, job)
+                .onSuccess { _actionMessage.value = "Deleted job \"${job.title}\"." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to delete job." }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminResolveReport(reportId: String, status: String, targetTitle: String = reportId) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.adminResolveReport(reportId, status, actorRole, targetTitle)
                 .onSuccess { _actionMessage.value = "Report marked $status." }
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "Admin action failed." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Report update failed." }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminUpdateUserStatus(targetUser: UserProfile, newStatus: String) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.adminUpdateUserStatus(actorRole, targetUser, newStatus)
+                .onSuccess { _actionMessage.value = "${targetUser.displayName} account marked $newStatus." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update account status." }
+            _isBusy.value = false
+        }
+    }
+
+    fun superAdminAssignUserRole(targetUser: UserProfile, newRole: UserRole) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.superAdminAssignUserRole(actorRole, targetUser, newRole)
+                .onSuccess { _actionMessage.value = "${targetUser.displayName} role updated to ${newRole.label}." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Role assignment failed." }
+            _isBusy.value = false
+        }
+    }
+
+    fun superAdminUpdateAdminStatus(assignment: AdminAssignment, newRole: UserRole, newStatus: String) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.superAdminUpdateAdminStatus(actorRole, assignment, newRole, newStatus)
+                .onSuccess { _actionMessage.value = "Updated ${assignment.displayName} (${newRole.label} · $newStatus)." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Could not update administrator." }
+            _isBusy.value = false
+        }
+    }
+
+    fun superAdminRevokeAdmin(assignment: AdminAssignment) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.superAdminRevokeAdmin(actorRole, assignment)
+                .onSuccess { _actionMessage.value = "Revoked administrative access for ${assignment.displayName}." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to revoke admin." }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminModerateFreelanceProject(project: FreelanceProject, newStatus: String) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.adminModerateFreelanceProject(actorRole, project, newStatus)
+                .onSuccess { _actionMessage.value = "Project \"${project.title}\" marked $newStatus." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Project update failed." }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminModerateFreelancer(freelancer: FreelancerProfile, newStatus: String) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.adminModerateFreelancer(actorRole, freelancer, newStatus)
+                .onSuccess { _actionMessage.value = "Freelancer ${freelancer.displayName} marked $newStatus." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Freelancer update failed." }
+            _isBusy.value = false
+        }
+    }
+
+    fun superAdminUpdatePlatformConfig(config: PlatformConfig) {
+        val actorRole = requireActiveStaffRole() ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            marketRepo.superAdminUpdatePlatformConfig(actorRole, config)
+                .onSuccess { _actionMessage.value = "Platform settings & AI controls saved." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to update platform settings." }
+            _isBusy.value = false
         }
     }
 
@@ -530,15 +789,49 @@ class WorkBridgeViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             val myName = (userProfile.value as? UiState.Success)?.data?.displayName ?: currentUserDisplayName
-            marketRepo.seedClearlyLabeledSampleOpportunities(myName)
-                .onSuccess { _actionMessage.value = "Loaded clearly labeled sample opportunities." }
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to load sample listings." }
+            val canVerify = effectiveStaffRole.value?.canManageCompanies() == true
+            marketRepo.uploadCuratedJobsPack(myName, canVerify)
+                .onSuccess { count ->
+                    _actionMessage.value = if (canVerify) {
+                        "Uploaded $count verified global jobs!"
+                    } else {
+                        "Uploaded $count starter global jobs (pending employer verification)."
+                    }
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to upload jobs." }
             _isBusy.value = false
         }
     }
 
-    // --- GEMINI AI FEATURES ---
+    fun quickUploadJob(companyNameInput: String, job: JobListing, onDone: () -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val myComps = (myCompanies.value as? UiState.Success)?.data ?: emptyList()
+            val canVerify = effectiveStaffRole.value?.canManageCompanies() == true
+            marketRepo.quickUploadJob(
+                companyNameInput = companyNameInput,
+                job = job,
+                existingCompanies = myComps,
+                isVerifiedAdmin = canVerify,
+                requireJobApproval = platformConfig.value.requireJobApproval
+            ).onSuccess {
+                _actionMessage.value = when {
+                    platformConfig.value.requireJobApproval && !canVerify -> "Job uploaded & queued for admin approval!"
+                    canVerify -> "Verified job published globally!"
+                    else -> "Job uploaded & published!"
+                }
+                onDone()
+            }.onFailure { _actionMessage.value = it.localizedMessage ?: "Failed to upload job." }
+            _isBusy.value = false
+        }
+    }
+
+    // --- GEMINI AI FEATURES (RESPECTING SUPER ADMIN FEATURE FLAGS) ---
     fun sendAiChatMessage(userMessage: String) {
+        if (!platformConfig.value.aiCareerMentorEnabled) {
+            _chatStreamingState.value = AiUiState.Error("AI Career Mentor is currently disabled by the platform administrator.")
+            return
+        }
         if (userMessage.isBlank()) return
         val historySnapshot: List<Content> = _chatTurns.value.map { turn ->
             content(if (turn.isUser) "user" else "model") { text(turn.text) }
@@ -567,6 +860,10 @@ class WorkBridgeViewModel(
     }
 
     fun runAiCareerTool(prompt: String) {
+        if (!platformConfig.value.aiCareerMentorEnabled) {
+            _aiToolState.value = AiUiState.Error("AI Career Mentor is currently disabled by the platform administrator.")
+            return
+        }
         viewModelScope.launch {
             _aiToolState.value = AiUiState.Loading
             var finalText = ""
@@ -589,6 +886,10 @@ class WorkBridgeViewModel(
     }
 
     fun analyzeJobMatch(job: JobListing) {
+        if (!platformConfig.value.aiSearchEnabled) {
+            _jobMatchState.value = UiState.Error("AI job matching is disabled by the platform administrator.")
+            return
+        }
         viewModelScope.launch {
             _jobMatchState.value = UiState.Loading
             try {
@@ -607,6 +908,10 @@ class WorkBridgeViewModel(
     }
 
     fun checkScamRisk(jobTitle: String, companyName: String, description: String) {
+        if (!platformConfig.value.aiScamCheckEnabled) {
+            _scamRiskState.value = UiState.Error("AI scam detection is disabled by the platform administrator.")
+            return
+        }
         viewModelScope.launch {
             _scamRiskState.value = UiState.Loading
             try {
@@ -629,6 +934,10 @@ class WorkBridgeViewModel(
     }
 
     fun improveCvWithAi(resume: Resume, targetRole: String) {
+        if (!platformConfig.value.aiCvCoachEnabled) {
+            _cvSuggestionState.value = UiState.Error("AI CV Coach is currently disabled by the platform administrator.")
+            return
+        }
         viewModelScope.launch {
             _cvSuggestionState.value = UiState.Loading
             try {
@@ -647,5 +956,70 @@ class WorkBridgeViewModel(
 
     fun clearCvSuggestion() {
         _cvSuggestionState.value = null
+    }
+
+    fun runAiJobSearch(query: String) {
+        if (!platformConfig.value.aiSearchEnabled) {
+            _aiSearchState.value = UiState.Error("AI Smart Search is currently disabled by the platform administrator.")
+            return
+        }
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            _actionMessage.value = "Enter what kind of job you're looking for to run AI Search."
+            return
+        }
+        val jobs = (activeJobs.value as? UiState.Success)?.data ?: emptyList()
+        if (jobs.isEmpty()) {
+            _actionMessage.value = "No active vacancies available yet. Upload jobs first!"
+            return
+        }
+        val profile = (userProfile.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            _aiSearchState.value = UiState.Loading
+            try {
+                val result = aiRepo.searchJobsWithAi(trimmed, profile, jobs)
+                _aiSearchState.value = UiState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                _aiSearchState.value = UiState.Error("AI search timed out. Please retry.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI job search failed", e)
+                _aiSearchState.value = UiState.Error(e.localizedMessage ?: "AI job search failed.")
+            }
+        }
+    }
+
+    fun clearAiJobSearch() {
+        _aiSearchState.value = null
+    }
+
+    fun parseJobTextWithAi(rawText: String) {
+        if (!platformConfig.value.aiSearchEnabled) {
+            _aiJobDraftState.value = UiState.Error("AI job extraction is disabled by the platform administrator.")
+            return
+        }
+        if (rawText.trim().length < 15) {
+            _actionMessage.value = "Paste a longer job description for AI extraction."
+            return
+        }
+        viewModelScope.launch {
+            _aiJobDraftState.value = UiState.Loading
+            try {
+                val parsed = aiRepo.parseJobPostFromText(rawText)
+                _aiJobDraftState.value = UiState.Success(parsed)
+            } catch (e: TimeoutCancellationException) {
+                _aiJobDraftState.value = UiState.Error("AI extraction timed out. Please retry.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI job parsing failed", e)
+                _aiJobDraftState.value = UiState.Error(e.localizedMessage ?: "Could not parse job text.")
+            }
+        }
+    }
+
+    fun clearAiJobDraft() {
+        _aiJobDraftState.value = null
     }
 }

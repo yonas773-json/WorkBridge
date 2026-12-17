@@ -3,6 +3,8 @@ package com.example.data.repository
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.provider.Settings
 import android.util.Log
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -51,6 +55,27 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+fun openAddGoogleAccountSettings(context: Context): Boolean {
+    return try {
+        val addIntent = Intent(Settings.ACTION_ADD_ACCOUNT).apply {
+            putExtra(Settings.EXTRA_ACCOUNT_TYPES, arrayOf("com.google"))
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(addIntent)
+        true
+    } catch (_: Exception) {
+        try {
+            val fallback = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(fallback)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 }
 
 fun attemptAutoSignIn(
@@ -106,7 +131,7 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (String?) -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
         onAuthError("Unable to launch Google Sign-In without an Activity context.")
@@ -134,12 +159,27 @@ fun onGoogleSignInClicked(
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            onAuthCancelled(
+                "Google Sign-In was dismissed or no Google account is signed in on this device. Add a Google account or tap 'Explore Demo Workspace' below."
+            )
+        } catch (e: NoCredentialException) {
+            Log.w("Auth", "No Google credentials found on device: ${e.message}", e)
+            onAuthError(
+                "No Google account is signed in on this device yet. Tap 'Add Google Account' or explore via 'Explore Demo Workspace'."
+            )
+        } catch (e: GetCredentialProviderConfigurationException) {
+            Log.e("Auth", "Credential provider unavailable: ${e.message}", e)
+            onAuthError(
+                "Google Play Services Credential Manager is unavailable on this emulator. Use 'Explore Demo Workspace' below to access all features."
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            onAuthError(
+                (e.localizedMessage ?: "Google Sign-In failed.") +
+                    " You can also tap 'Explore Demo Workspace' below."
+            )
         }
     }
 }
@@ -167,7 +207,8 @@ fun signOut(
 fun GoogleSignInButton(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    label: String = "Continue with Google"
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -189,8 +230,11 @@ fun GoogleSignInButton(
                     onAuthError(msg)
                 },
                 scope = scope,
-                onAuthCancelled = {
+                onAuthCancelled = { info ->
                     isLoading = false
+                    if (!info.isNullOrBlank()) {
+                        onAuthError(info)
+                    }
                 }
             )
         },
@@ -218,7 +262,7 @@ fun GoogleSignInButton(
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = "Continue with Google",
+                text = label,
                 style = MaterialTheme.typography.labelLarge
             )
         }

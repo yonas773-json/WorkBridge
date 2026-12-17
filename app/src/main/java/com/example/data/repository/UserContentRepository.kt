@@ -4,9 +4,11 @@ import android.content.Context
 import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
+import com.example.data.model.AdminAssignment
 import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
 import com.example.data.model.NotificationItem
+import com.example.data.model.PlatformConfig
 import com.example.data.model.Resume
 import com.example.data.model.SavedJob
 import com.example.data.model.UserProfile
@@ -54,6 +56,40 @@ class UserContentRepository(
             throw error
         }
 
+    fun observeMyAdminGrant(userId: String): Flow<AdminAssignment?> = flow {
+        val uid = requireUserId()
+        if (uid != userId) throw IllegalStateException("Cross-user admin check blocked.")
+        val path = "admins/$uid"
+        emitAll(
+            db.collection("admins").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(AdminAssignment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .wrapFirestoreFlow(uid, path, OperationType.GET)
+        )
+    }
+
+    fun observePlatformConfig(): Flow<PlatformConfig> = flow {
+        val uid = requireUserId()
+        val path = "system_config/platform"
+        emitAll(
+            db.collection("system_config").document("platform")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(PlatformConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: PlatformConfig()
+                    } else {
+                        PlatformConfig()
+                    }
+                }
+                .wrapFirestoreFlow(uid, path, OperationType.GET)
+        )
+    }
+
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
         val uid = requireUserId()
         if (uid != userId) throw IllegalStateException("Cross-user profile read blocked.")
@@ -76,22 +112,24 @@ class UserContentRepository(
         return try {
             val currentUid = requireUserId()
             require(profile.displayName.isNotBlank()) { "Display name is required." }
-            val safeRole = if (profile.roleEnum() == UserRole.ADMIN &&
-                auth.currentUser?.email != com.example.data.model.WorkBridgeCatalog.BOOTSTRAPPED_ADMIN_EMAIL
-            ) {
-                UserRole.JOB_SEEKER.name
-            } else {
-                profile.roleEnum().name
-            }
             val completion = computeProfileCompletion(profile)
             val docRef = db.collection("users").document(currentUid)
             if (isNew) {
+                // Only ordinary marketplace roles are self-selectable at onboarding.
+                // Privileged roles (SUPER_ADMIN, ADMIN, MODERATOR) MUST be assigned server-side / by Super Admin.
+                val requestedRole = profile.roleEnum()
+                val safeRole = if (requestedRole in UserRole.selfSelectableRoles) {
+                    requestedRole.name
+                } else {
+                    UserRole.JOB_SEEKER.name
+                }
                 val payload = mapOf(
                     "userId" to currentUid,
                     "displayName" to profile.displayName.trim().take(120),
                     "email" to profile.email.trim().take(160),
                     "phone" to profile.phone.trim().take(40),
                     "role" to safeRole,
+                    "accountStatus" to "ACTIVE",
                     "headline" to profile.headline.trim().take(160),
                     "bio" to profile.bio.trim().take(1500),
                     "country" to profile.country.ifBlank { "Global / Remote" }.take(80),
@@ -110,11 +148,11 @@ class UserContentRepository(
                 ).filterValues { it != "" || it == profile.displayName }
                 docRef.set(payload).await()
             } else {
+                // Never include role, verified, or accountStatus in self-update payload (anti-privilege-escalation).
                 val updatePayload = mapOf(
                     "displayName" to profile.displayName.trim().take(120),
                     "email" to profile.email.trim().take(160),
                     "phone" to profile.phone.trim().take(40),
-                    "role" to safeRole,
                     "headline" to profile.headline.trim().take(160),
                     "bio" to profile.bio.trim().take(1500),
                     "country" to profile.country.ifBlank { "Global / Remote" }.take(80),

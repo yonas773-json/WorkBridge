@@ -26,7 +26,12 @@ object CvPdfExporter {
                 CvTemplateStyle.EXECUTIVE -> Color.parseColor("#102A43")
                 CvTemplateStyle.MODERN_TEAL -> Color.parseColor("#0F766E")
                 CvTemplateStyle.MINIMAL -> Color.parseColor("#1E293B")
+                CvTemplateStyle.CREATIVE_ACCENT -> Color.parseColor("#4338CA")
+                CvTemplateStyle.ACADEMIC_CLASSIC -> Color.parseColor("#1E3A5F")
             }
+
+            val isClassicSerif = template == CvTemplateStyle.ACADEMIC_CLASSIC
+            val fontFamily = if (isClassicSerif) Typeface.SERIF else Typeface.SANS_SERIF
 
             val headerPaint = Paint().apply {
                 color = accentColor
@@ -35,23 +40,25 @@ object CvPdfExporter {
             val titlePaint = Paint().apply {
                 color = Color.WHITE
                 textSize = 22f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                typeface = Typeface.create(fontFamily, Typeface.BOLD)
                 isAntiAlias = true
             }
             val subHeaderPaint = Paint().apply {
                 color = Color.parseColor("#E2E8F0")
                 textSize = 11f
+                typeface = Typeface.create(fontFamily, Typeface.NORMAL)
                 isAntiAlias = true
             }
             val sectionPaint = Paint().apply {
                 color = accentColor
                 textSize = 13f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                typeface = Typeface.create(fontFamily, Typeface.BOLD)
                 isAntiAlias = true
             }
             val bodyPaint = Paint().apply {
                 color = Color.parseColor("#1E293B")
                 textSize = 10.5f
+                typeface = Typeface.create(fontFamily, Typeface.NORMAL)
                 isAntiAlias = true
             }
             val dividerPaint = Paint().apply {
@@ -59,11 +66,17 @@ object CvPdfExporter {
                 strokeWidth = 1f
             }
 
-            if (template == CvTemplateStyle.MINIMAL) {
+            if (template == CvTemplateStyle.MINIMAL || isClassicSerif) {
                 titlePaint.color = accentColor
                 subHeaderPaint.color = Color.parseColor("#475569")
+                if (isClassicSerif) {
+                    canvas.drawLine(40f, 104f, 555f, 104f, headerPaint.apply { strokeWidth = 2f })
+                }
             } else {
                 canvas.drawRect(0f, 0f, 595f, 110f, headerPaint)
+                if (template == CvTemplateStyle.CREATIVE_ACCENT) {
+                    canvas.drawRect(0f, 0f, 10f, 842f, headerPaint)
+                }
             }
 
             canvas.drawText(resume.fullName.ifBlank { "Candidate Name" }, 40f, 46f, titlePaint)

@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user account, role selection, and global preferences.",
+      "description": "Authenticated user account, role assignment, account status, and global preferences.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID" },
@@ -11,7 +11,11 @@
         "phone": { "type": "string" },
         "role": {
           "type": "string",
-          "enum": ["JOB_SEEKER", "EMPLOYER", "FREELANCER", "RECRUITER", "ADMIN"]
+          "enum": ["SUPER_ADMIN", "ADMIN", "MODERATOR", "EMPLOYER", "JOB_SEEKER", "FREELANCER", "RECRUITER"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["ACTIVE", "SUSPENDED"]
         },
         "headline": { "type": "string" },
         "bio": { "type": "string" },
@@ -30,6 +34,56 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
       "required": ["userId", "displayName", "role", "country", "currency", "language", "createdAt", "updatedAt"]
+    },
+    "AdminAssignment": {
+      "title": "AdminAssignment",
+      "description": "Authoritative server-verified administrator or moderator grant keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MODERATOR"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "assignedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "displayName", "role", "status", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Super Admin controlled job categories, AI feature toggles, and moderation settings.",
+      "type": "object",
+      "properties": {
+        "categories": { "type": "array" },
+        "aiSearchEnabled": { "type": "boolean" },
+        "aiCareerMentorEnabled": { "type": "boolean" },
+        "aiCvCoachEnabled": { "type": "boolean" },
+        "aiScamCheckEnabled": { "type": "boolean" },
+        "requireJobApproval": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["categories", "aiSearchEnabled", "aiCareerMentorEnabled", "aiCvCoachEnabled", "aiScamCheckEnabled", "requireJobApproval", "maintenanceMode", "updatedBy", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative activity log entry.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MODERATOR"] },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetLabel": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "actorRole", "action", "targetType", "targetId", "targetLabel", "details", "createdAt"]
     },
     "Company": {
       "title": "Company",
@@ -81,7 +135,7 @@
         "scamRiskFlag": { "type": "boolean" },
         "scamRiskNote": { "type": "string" },
         "sampleListing": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "FLAGGED", "CLOSED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "FLAGGED", "CLOSED", "PENDING_APPROVAL", "SUSPENDED", "REJECTED"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -131,7 +185,7 @@
       "properties": {
         "userId": { "type": "string" },
         "title": { "type": "string" },
-        "templateStyle": { "type": "string", "enum": ["EXECUTIVE", "MODERN_TEAL", "MINIMAL"] },
+        "templateStyle": { "type": "string", "enum": ["EXECUTIVE", "MODERN_TEAL", "MINIMAL", "CREATIVE_ACCENT", "ACADEMIC_CLASSIC"] },
         "fullName": { "type": "string" },
         "email": { "type": "string" },
         "phone": { "type": "string" },
@@ -166,7 +220,7 @@
         "milestones": { "type": "array" },
         "assignedFreelancerId": { "type": "string" },
         "sampleProject": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["ACTIVE", "IN_PROGRESS", "COMPLETED", "CLOSED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "IN_PROGRESS", "COMPLETED", "CLOSED", "SUSPENDED"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -189,7 +243,7 @@
         "portfolioLinks": { "type": "array" },
         "ratingAvg": { "type": "number" },
         "reviewCount": { "type": "integer" },
-        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "SUSPENDED"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -263,7 +317,7 @@
     },
     "Report": {
       "title": "Report",
-      "description": "Scam, duplicate, or policy report submitted by a user for admin moderation.",
+      "description": "Scam, duplicate, or policy report submitted by a user for moderation.",
       "type": "object",
       "properties": {
         "reporterId": { "type": "string" },
@@ -296,6 +350,18 @@
     }
   },
   "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminAssignment" },
+      "description": "Authoritative server-verified admin & moderator grants."
+    },
+    "/system_config/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Super Admin controlled global categories and AI configuration."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative activity log entries."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Owner-isolated user profile and global settings."

@@ -1,10 +1,8 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,32 +11,27 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BusinessCenter
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,50 +40,47 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.model.Company
-import com.example.data.model.JobApplication
-import com.example.data.model.JobListing
-import com.example.data.model.ReportItem
 import com.example.data.model.ThemeMode
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.WorkBridgeCatalog
+import com.example.data.repository.GoogleSignInButton
 import com.example.ui.components.DropdownSelector
-import com.example.ui.components.ErrorBannerCard
 import com.example.ui.components.ScamProtectionBanner
-import com.example.ui.components.StatTile
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VerificationBadge
 import com.example.ui.components.WorkBridgeCard
 import com.example.ui.theme.DangerRed
-import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.DangerRedContainer
 import com.example.ui.theme.SuccessGreen
-import com.example.ui.theme.TealAccent
+import com.example.ui.theme.SuccessGreenContainer
 import com.example.ui.theme.WarningAmber
-import com.example.ui.viewmodel.UiState
+import com.example.ui.theme.WarningAmberContainer
 
 @Composable
 fun ProfileSettingsScreen(
     profile: UserProfile?,
     themeMode: ThemeMode,
     languageCode: String,
-    isVerifiedAdmin: Boolean,
+    staffRole: UserRole? = null,
+    isOwnerEmailPendingMigration: Boolean = false,
+    isDemoMode: Boolean = false,
     isBusy: Boolean,
     onSaveProfile: (UserProfile) -> Unit,
     onChangeTheme: (ThemeMode) -> Unit,
     onChangeLanguage: (String) -> Unit,
     onOpenCvBuilder: () -> Unit,
     onOpenEmployerHub: () -> Unit,
+    onOpenUserSettings: () -> Unit,
+    onOpenLegal: (LegalDocType) -> Unit,
     onOpenAdminDashboard: () -> Unit,
+    onAuthSuccess: () -> Unit = {},
+    onAuthError: (String) -> Unit = {},
     onSignOut: () -> Unit
 ) {
-    val availableRoles = remember(isVerifiedAdmin) {
-        if (isVerifiedAdmin) UserRole.entries else UserRole.entries.filter { it != UserRole.ADMIN }
-    }
-
     var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName ?: "") }
-    var role by remember(profile?.role) { mutableStateOf(profile?.roleEnum() ?: UserRole.JOB_SEEKER) }
     var headline by remember(profile?.headline) { mutableStateOf(profile?.headline ?: "") }
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio ?: "") }
     var phone by remember(profile?.phone) { mutableStateOf(profile?.phone ?: "") }
@@ -102,6 +92,10 @@ fun ProfileSettingsScreen(
     var eduLevel by remember(profile?.educationLevel) { mutableStateOf(profile?.educationLevel ?: "Bachelor's Degree") }
     var skillsRaw by remember(profile?.skills) { mutableStateOf(profile?.skills?.joinToString(", ") ?: "") }
 
+    var showSalaryConverter by remember { mutableStateOf(false) }
+
+    val effectiveRole = staffRole ?: (profile?.roleEnum() ?: UserRole.JOB_SEEKER)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -111,6 +105,27 @@ fun ProfileSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("Profile & Global Settings", style = MaterialTheme.typography.headlineSmall)
+
+        if (isDemoMode) {
+            WorkBridgeCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Demo Workspace Active", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Sign in with Google anytime to save your CVs, job applications, and messages to the cloud.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    GoogleSignInButton(
+                        onAuthSuccess = onAuthSuccess,
+                        onAuthError = onAuthError,
+                        label = "Sign in with Google"
+                    )
+                }
+            }
+        }
 
         // Quick Module Links
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,16 +140,72 @@ fun ProfileSettingsScreen(
                 Text("Employer Hub")
             }
         }
-        if (isVerifiedAdmin) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onOpenUserSettings,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("profile_user_settings_btn")
+            ) {
+                Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("User Settings")
+            }
+            OutlinedButton(
+                onClick = { showSalaryConverter = true },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("profile_salary_converter_btn")
+            ) {
+                Icon(Icons.Filled.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Salary Estimator")
+            }
+        }
+
+        if (staffRole != null) {
+            val adminBtnLabel = when (staffRole) {
+                UserRole.SUPER_ADMIN -> "Open Super Admin Console"
+                UserRole.ADMIN -> "Open Administrator Dashboard"
+                UserRole.MODERATOR -> "Open Moderation Queue"
+                else -> "Open Admin Console"
+            }
             Button(
                 onClick = onOpenAdminDashboard,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(50.dp)
                     .testTag("open_admin_dashboard_btn")
             ) {
-                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Open Administrator Dashboard")
+                Text(adminBtnLabel)
+            }
+        } else if (isOwnerEmailPendingMigration) {
+            WorkBridgeCard {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = "Migration pending",
+                        tint = WarningAmber
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Owner Account Pending Server Grant",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = WarningAmber
+                        )
+                        Text(
+                            text = "Zero-trust policy: Signing in with the designated owner email does not auto-grant Super Admin rights. Provision the backend grant via scripts/assign_super_admin.mjs to unlock the Super Admin Console.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
@@ -164,21 +235,64 @@ fun ProfileSettingsScreen(
             }
         }
 
-        // Profile Details Form
+        // Profile Details Form (read-only Role & Status — cannot self-escalate!)
         WorkBridgeCard {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Account & Career Profile", style = MaterialTheme.typography.titleMedium)
-                DropdownSelector(
-                    label = "Role",
-                    options = availableRoles.map { it.label },
-                    selected = role.label,
-                    onSelected = { label ->
-                        role = availableRoles.firstOrNull { it.label == label } ?: UserRole.JOB_SEEKER
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("readonly_role_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "Role managed by backend",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
+                                Text(
+                                    text = "Assigned Role: ${effectiveRole.label}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            val suspended = profile?.isSuspended() == true
+                            StatusPill(
+                                label = if (suspended) "SUSPENDED" else "ACTIVE",
+                                containerColor = if (suspended) DangerRedContainer else SuccessGreenContainer,
+                                contentColor = if (suspended) DangerRed else SuccessGreen
+                            )
+                        }
+                        if (profile?.verified == true) {
+                            VerificationBadge(verified = true)
+                        }
+                        Text(
+                            text = "Roles are protected by server-side access policies and cannot be altered from the frontend.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
-                )
+                }
+
                 OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Full Name") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = headline, onValueChange = { headline = it }, label = { Text("Headline") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Bio") }, minLines = 3, modifier = Modifier.fillMaxWidth())
@@ -201,7 +315,6 @@ fun ProfileSettingsScreen(
                             onSaveProfile(
                                 profile.copy(
                                     displayName = displayName.trim().ifBlank { profile.displayName },
-                                    role = role.name,
                                     headline = headline.trim(),
                                     bio = bio.trim(),
                                     phone = phone.trim(),
@@ -227,6 +340,38 @@ fun ProfileSettingsScreen(
             }
         }
 
+        // Privacy Policy & Terms and Conditions Card
+        WorkBridgeCard {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Legal, Privacy & Terms", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = { onOpenLegal(LegalDocType.PRIVACY_POLICY) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_privacy_policy_btn")
+                    ) {
+                        Icon(Icons.Filled.PrivacyTip, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Privacy Policy")
+                    }
+                    FilledTonalButton(
+                        onClick = { onOpenLegal(LegalDocType.TERMS_AND_CONDITIONS) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("profile_terms_btn")
+                    ) {
+                        Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Terms & Rules")
+                    }
+                }
+            }
+        }
+
         ScamProtectionBanner(verified = false, scamFlag = false)
 
         OutlinedButton(
@@ -238,141 +383,16 @@ fun ProfileSettingsScreen(
         ) {
             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = DangerRed)
             Spacer(Modifier.width(8.dp))
-            Text("Sign Out", color = DangerRed)
+            Text(if (isDemoMode) "Exit Demo Mode" else "Sign Out", color = DangerRed)
         }
 
         Spacer(Modifier.height(16.dp))
     }
-}
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AdminDashboardScreen(
-    usersState: UiState<List<UserProfile>>,
-    companiesState: UiState<List<Company>>,
-    jobsState: UiState<List<JobListing>>,
-    reportsState: UiState<List<ReportItem>>,
-    applicationsState: UiState<List<JobApplication>>,
-    onBack: () -> Unit,
-    onVerifyCompany: (String, String) -> Unit,
-    onResolveReport: (String, String) -> Unit,
-    onFlagOrPauseJob: (String, String) -> Unit
-) {
-    BackHandler(onBack = onBack)
-    val users = (usersState as? UiState.Success)?.data ?: emptyList()
-    val companies = (companiesState as? UiState.Success)?.data ?: emptyList()
-    val jobs = (jobsState as? UiState.Success)?.data ?: emptyList()
-    val reports = (reportsState as? UiState.Success)?.data ?: emptyList()
-    val apps = (applicationsState as? UiState.Success)?.data ?: emptyList()
-
-    val pendingCompanies = companies.filter { it.verificationStatus == "PENDING" }
-    val openReports = reports.filter { it.status == "OPEN" }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        TopAppBar(
-            title = { Text("Administrator Dashboard") },
-            windowInsets = androidx.compose.foundation.layout.WindowInsets(0),
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            }
+    if (showSalaryConverter) {
+        SalaryConverterDialog(
+            initialCurrency = profile?.currency ?: "USD",
+            onDismiss = { showSalaryConverter = false }
         )
-
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                Text("Live Platform Metrics", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("Users", users.size.toString(), Icons.Filled.People, ElectricBlue, Modifier.weight(1f))
-                    StatTile("Active Jobs", jobs.size.toString(), Icons.Filled.WorkOutline, TealAccent, Modifier.weight(1f))
-                    StatTile("Pending Co.", pendingCompanies.size.toString(), Icons.Filled.VerifiedUser, WarningAmber, Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("Open Reports", openReports.size.toString(), Icons.Filled.ReportProblem, DangerRed, Modifier.weight(1f))
-                    StatTile("Companies", companies.size.toString(), Icons.Filled.BusinessCenter, SuccessGreen, Modifier.weight(1f))
-                    StatTile("Apps (Yours)", apps.size.toString(), Icons.Filled.Shield, ElectricBlue, Modifier.weight(1f))
-                }
-            }
-
-            if (reportsState is UiState.Error) {
-                item { ErrorBannerCard(reportsState.message) }
-            }
-
-            item {
-                HorizontalDivider()
-                Spacer(Modifier.height(6.dp))
-                Text("Pending Company Verifications (${pendingCompanies.size})", style = MaterialTheme.typography.titleMedium)
-            }
-            items(pendingCompanies, key = { it.id }) { comp ->
-                WorkBridgeCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(comp.name, style = MaterialTheme.typography.titleSmall)
-                            VerificationBadge(verified = false)
-                        }
-                        Text("${comp.industry} · ${comp.country} · ${comp.website}", style = MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onVerifyCompany(comp.id, "VERIFIED") }) { Text("Approve") }
-                            OutlinedButton(onClick = { onVerifyCompany(comp.id, "REJECTED") }) { Text("Reject") }
-                        }
-                    }
-                }
-            }
-
-            item {
-                HorizontalDivider()
-                Spacer(Modifier.height(6.dp))
-                Text("Moderation Reports (${reports.size})", style = MaterialTheme.typography.titleMedium)
-            }
-            items(reports, key = { it.id }) { rep ->
-                WorkBridgeCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("${rep.targetType}: ${rep.targetTitle}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            StatusPill(rep.status, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
-                        }
-                        Text("Reason: ${rep.reason}", style = MaterialTheme.typography.bodySmall)
-                        if (rep.details.isNotBlank()) {
-                            Text("Details: ${rep.details}", style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (rep.aiRiskSummary.isNotBlank()) {
-                            Text("AI Risk Note: ${rep.aiRiskSummary}", style = MaterialTheme.typography.labelSmall, color = WarningAmber)
-                        }
-                        if (rep.status == "OPEN") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
-                                    if (rep.targetType == "JOB") onFlagOrPauseJob(rep.targetId, "FLAGGED")
-                                    onResolveReport(rep.id, "ACTION_TAKEN")
-                                }) { Text("Flag & Action") }
-                                OutlinedButton(onClick = { onResolveReport(rep.id, "DISMISSED") }) { Text("Dismiss") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
